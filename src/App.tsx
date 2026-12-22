@@ -1,47 +1,74 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
-import { supabase, idToEmail, fmtDate, korError } from './supabase'
+import { supabase, idToEmail, fmtDate, fmtLabel, addDays, korError, readCache, writeCache, clearCache } from './supabase'
+import { MEALS, type Meal, type Profile } from './types'
+import Food from './Food'
+import Admin from './Admin'
 
-type Profile = { id: string; nickname: string }
-type Tab = 'home' | 'family' | 'settings'
+type View = 'home' | 'food' | 'family' | 'settings'
 const LOCK = '🔒 ! 이 기록은 저만 알고 있을래요!'
 
+function useWide() {
+  const q = '(min-width: 900px)'
+  const [w, setW] = useState(() => window.matchMedia(q).matches)
+  useEffect(() => {
+    const m = window.matchMedia(q); const f = () => setW(m.matches)
+    m.addEventListener('change', f); return () => m.removeEventListener('change', f)
+  }, [])
+  return w
+}
+
 export default function App() {
+  const wide = useWide()
   const [session, setSession] = useState<Session | null>(null)
   const [ready, setReady] = useState(false)
   const [me, setMe] = useState<Profile | null | undefined>(undefined)
-  const [tab, setTab] = useState<Tab>('home')
+  const [view, setView] = useState<View>('home')
+  const [date, setDate] = useState(fmtDate(new Date()))
+  const [meal, setMeal] = useState<Meal>('breakfast')
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => { setSession(data.session); setReady(true) })
-    const { data } = supabase.auth.onAuthStateChange((_e, s) => setSession(s))
+    const { data } = supabase.auth.onAuthStateChange((e, s) => { if (e === 'SIGNED_OUT') { clearCache(); setMe(undefined) } setSession(s) })
     return () => data.subscription.unsubscribe()
   }, [])
 
   const loadMe = useCallback(async () => {
     if (!session) { setMe(undefined); return }
+    const c = readCache<Profile>('me')
+    if (c && c.id === session.user.id) setMe(c)
     const { data } = await supabase.from('profiles').select('id,nickname').eq('id', session.user.id).maybeSingle()
-    setMe(data ?? null)
+    setMe(data ?? null); if (data) writeCache('me', data)
   }, [session])
   useEffect(() => { loadMe() }, [loadMe])
 
-  if (!ready) return <div className="app center">불러오는 중…</div>
-  if (!session) return <div className="app"><Auth /></div>
-  if (me === undefined) return <div className="app center">불러오는 중…</div>
-  if (me === null) return <div className="app"><Onboarding onDone={loadMe} /></div>
+  const go = (v: View, m?: Meal) => { if (m) setMeal(m); setView(v) }
 
-  return (
+  let phone
+  if (!ready || (session && me === undefined)) phone = <div className="app center"><h1>MY HEALTH LOG</h1></div>
+  else if (!session) phone = <div className="app"><Auth /></div>
+  else if (me === null || me === undefined) phone = <div className="app"><Onboarding onDone={loadMe} /></div>
+  else phone = (
     <div className="app">
       <div className="main">
-        {tab === 'home' && <Home me={me} />}
-        {tab === 'family' && <Family me={me} />}
-        {tab === 'settings' && <Settings me={me} onChange={loadMe} />}
+        {view === 'home' && <Home me={me} date={date} setDate={setDate} go={go} />}
+        {view === 'food' && <Food me={me} date={date} setDate={setDate} meal={meal} setMeal={setMeal} />}
+        {view === 'family' && <Family me={me} />}
+        {view === 'settings' && <Settings me={me} onChange={loadMe} />}
       </div>
       <div className="nav">
-        {([['home', '홈'], ['family', '가족'], ['settings', '설정']] as [Tab, string][]).map(([t, n]) => (
-          <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{n}</button>
+        {([['home', '홈'], ['food', '식단'], ['family', '가족'], ['settings', '설정']] as [View, string][]).map(([t, n]) => (
+          <button key={t} className={view === t ? 'on' : ''} onClick={() => setView(t)}>{n}</button>
         ))}
       </div>
+    </div>
+  )
+
+  if (!wide) return phone
+  return (
+    <div className="pc">
+      <div className="frame">{phone}</div>
+      <div className="admin">{me ? <Admin me={me} /> : <div className="note">로그인하면 관리자 메뉴가 보여요</div>}</div>
     </div>
   )
 }
@@ -117,48 +144,77 @@ function Onboarding({ onDone }: { onDone: () => void }) {
 }
 
 function DateBar({ date, setDate }: { date: string; setDate: (d: string) => void }) {
-  const move = (n: number) => { const d = new Date(date + 'T00:00:00'); d.setDate(d.getDate() + n); setDate(fmtDate(d)) }
   const isToday = date === fmtDate(new Date())
   return (
     <div className="row">
-      <button className="btn sm" aria-label="전날" onClick={() => move(-1)}>‹</button>
-      <h2>{date.slice(5).replace('-', '.')} {isToday && '(오늘)'}</h2>
-      <button className="btn sm" aria-label="다음날" onClick={() => move(1)}>›</button>
+      <button className="btn sm" aria-label="전날" onClick={() => setDate(addDays(date, -1))}>‹</button>
+      <h2>{fmtLabel(date)} {isToday && <span className="pill">오늘</span>}</h2>
+      <button className="btn sm" aria-label="다음날" onClick={() => setDate(addDays(date, 1))}>›</button>
     </div>
   )
 }
 
-function Home({ me }: { me: Profile }) {
-  const [date, setDate] = useState(fmtDate(new Date()))
-  const [saved, setSaved] = useState<number | null>(null)
-  const [w, setW] = useState(60)
+type Sum = Record<Meal, { n: number; kcal: number; skipped: boolean }>
+type MealRow = { meal_type: Meal; skipped: boolean; meal_items: { kcal_per_serving: number; servings: number }[] }
+const emptySum = (): Sum => ({ breakfast: { n: 0, kcal: 0, skipped: false }, lunch: { n: 0, kcal: 0, skipped: false }, dinner: { n: 0, kcal: 0, skipped: false }, snack: { n: 0, kcal: 0, skipped: false } })
+
+function Home({ me, date, setDate, go }: { me: Profile; date: string; setDate: (d: string) => void; go: (v: View, m?: Meal) => void }) {
+  const key = `home:${me.id}:${date}`
+  const c = readCache<{ saved: number | null; w: number; sum: Sum }>(key)
+  const [saved, setSaved] = useState<number | null>(c ? c.saved : null)
+  const [w, setW] = useState(c ? c.w : 60)
+  const [sum, setSum] = useState<Sum>(c ? c.sum : emptySum())
   const [open, setOpen] = useState(false)
   const [msg, setMsg] = useState('')
 
+  const load = useCallback(async () => {
+    const [wr, mr] = await Promise.all([
+      supabase.from('body_weights').select('date,weight_kg').eq('user_id', me.id).lte('date', date)
+        .order('date', { ascending: false }).limit(1).maybeSingle(),
+      supabase.from('meals').select('meal_type,skipped,meal_items(kcal_per_serving,servings)').eq('user_id', me.id).eq('date', date),
+    ])
+    const s = emptySum()
+    for (const r of (mr.data ?? []) as MealRow[]) {
+      s[r.meal_type] = { n: r.meal_items.length, skipped: r.skipped, kcal: r.meal_items.reduce((a, i) => a + Number(i.kcal_per_serving) * Number(i.servings), 0) }
+    }
+    const sv = wr.data && wr.data.date === date ? Number(wr.data.weight_kg) : null
+    const ww = wr.data ? Number(wr.data.weight_kg) : 60
+    setSaved(sv); setW(ww); setSum(s); writeCache(key, { saved: sv, w: ww, sum: s })
+  }, [me.id, date, key])
+
   useEffect(() => {
-    supabase.from('body_weights').select('date,weight_kg').eq('user_id', me.id).lte('date', date)
-      .order('date', { ascending: false }).limit(1).maybeSingle().then(({ data }) => {
-        setSaved(data && data.date === date ? Number(data.weight_kg) : null)
-        if (data) setW(Number(data.weight_kg))
-      })
-  }, [date, me.id])
+    const cc = readCache<{ saved: number | null; w: number; sum: Sum }>(key)
+    if (cc) { setSaved(cc.saved); setW(cc.w); setSum(cc.sum) } else { setSaved(null); setSum(emptySum()) }
+    load()
+  }, [key, load])
 
   const add = (v: number) => setW(x => Math.max(1, Math.round((x + v) * 10) / 10))
   async function save() {
     setMsg('')
     const { error } = await supabase.from('body_weights').upsert({ date, weight_kg: w }, { onConflict: 'user_id,date' })
-    if (error) setMsg('저장하지 못했어요: ' + error.message)
-    else { setSaved(w); setOpen(false) }
+    if (error) setMsg('저장하지 못했어요: ' + error.message); else { setOpen(false); load() }
   }
+  async function skip(m: Meal) {
+    await supabase.from('meals').upsert({ date, meal_type: m, skipped: !sum[m].skipped }, { onConflict: 'user_id,date,meal_type' })
+    load()
+  }
+  const dayKcal = Math.round(MEALS.reduce((a, [k]) => a + sum[k].kcal, 0))
 
   return (
     <>
       <div className="row"><b>MY HEALTH LOG</b><span className="note">{me.nickname}</span></div>
       <DateBar date={date} setDate={setDate} />
       <div className="card navy">
-        <h2>먹었어요</h2>
-        <div className="grid2">{['☀️ 아침', '🌤️ 점심', '🌙 저녁', '🍰 간식'].map(n => <div className="meal" key={n}><span>{n}</span><span>＋</span></div>)}</div>
-        <div className="note" style={{ color: '#D5DEF0' }}>식단 기록은 다음 단계에서 열려요</div>
+        <div className="row"><h2>먹었어요</h2><b>{dayKcal} kcal</b></div>
+        <div className="grid2">
+          {MEALS.map(([k, n, icon]) => (
+            <div className="meal2" key={k}>
+              <button className="mealtop" onClick={() => go('food', k)} aria-label={n + ' 기록'}><span>{icon} {n}</span><span className="plus">＋</span></button>
+              <div className="mealsum">{sum[k].n > 0 ? `${Math.round(sum[k].kcal)} kcal` : sum[k].skipped ? '안 먹었어요 ✓' : '기록 전'}</div>
+              {sum[k].n === 0 && <button className="skip" onClick={() => skip(k)}>{sum[k].skipped ? '되돌리기' : '안 먹었어요'}</button>}
+            </div>
+          ))}
+        </div>
       </div>
       <div className="card peach">
         <div className="row"><h2>나의 체중</h2><span className="big">{saved ?? '--'} kg</span></div>
