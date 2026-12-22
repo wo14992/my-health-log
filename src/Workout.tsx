@@ -87,7 +87,7 @@ export default function Workout({ me, date, back }: { me: Profile; date: string;
     if (u.error) throw u.error
     const del = await supabase.from('workout_sets').delete().eq('entry_id', e.id); if (del.error) throw del.error
     if (t === 'weight_reps' || t === 'reps') {
-      const rows = d.sets.filter(s => N(s.reps) !== null).map((s, i) => ({ entry_id: e.id, set_no: i + 1, weight_kg: t === 'weight_reps' ? N(s.kg) : null, reps: N(s.reps) }))
+      const rows = d.sets.filter(s => N(s.reps) !== null || N(s.kg) !== null).map((s, i) => ({ entry_id: e.id, set_no: i + 1, weight_kg: t === 'weight_reps' ? N(s.kg) : null, reps: N(s.reps) }))
       if (rows.length) { const r = await supabase.from('workout_sets').insert(rows); if (r.error) throw r.error }
     }
   })
@@ -206,7 +206,7 @@ function EntryCard({ e, busy, onSave, onDelete }: { e: EntryRow; busy: boolean; 
 
 function ExerciseForm({ form, exs, onBack, onSaved }: { form: Form; exs: Ex[]; onBack: () => void; onSaved: (x: Ex | null, isNew: boolean) => void }) {
   const init = form.init
-  const [name, setName] = useState(init?.name ?? form.name ?? ''); const [cat, setCat] = useState(init?.category ?? '가슴')
+  const [name, setName] = useState(init?.name ?? form.name ?? ''); const [cat, setCat] = useState(init?.category ?? '기타')
   const [type, setType] = useState<RT>(init?.record_type ?? 'weight_reps')
   const [met, setMet] = useState(init?.met != null ? String(init.met) : ''); const [lvl, setLvl] = useState(1)
   const [memo, setMemo] = useState(init?.memo ?? ''); const [fam, setFam] = useState(init?.family_fav ?? false); const [msg, setMsg] = useState('')
@@ -217,7 +217,7 @@ function ExerciseForm({ form, exs, onBack, onSaved }: { form: Form; exs: Ex[]; o
   async function save() {
     if (!name.trim()) { setMsg('운동명을 입력해 주세요'); return }
     if (exs.some(x => x.id !== init?.id && norm(x.name) === norm(name))) { setMsg('이미 등록된 운동이에요: ' + name.trim()); return }
-    const row = { name: name.trim(), category: cat, record_type: type, met: N(met) ?? presets[lvl], memo: memo.trim() || null, family_fav: fam }
+    const row = { name: name.trim(), category: cat, record_type: type, met: N(met) ?? (lvl >= 0 ? presets[lvl] : null), memo: memo.trim() || null, family_fav: fam }
     const r = init ? await supabase.from('exercises').update(row).eq('id', init.id).select('*').single() : await supabase.from('exercises').insert(row).select('*').single()
     if (r.error) setMsg('저장하지 못했어요: ' + dupMsg(r.error.message)); else onSaved(r.data as Ex, !init)
   }
@@ -239,9 +239,9 @@ function ExerciseForm({ form, exs, onBack, onSaved }: { form: Form; exs: Ex[]; o
         </div>
       </div>
       <div className="panel">
-        <div className="phead"><h2>강도·메모</h2><span className="cap">칼로리 추정에 쓰여요</span></div>
+        <div className="phead"><h2>강도·메모</h2><span className="cap">모두 선택 입력</span></div>
         <div className="pbody">
-          {!init && <div className="chips flat">{['가볍게', '보통', '힘들게'].map((n, i) => <button key={n} className={'chip ' + (lvl === i && !met ? 'on' : '')} onClick={() => { setLvl(i); setMet('') }}>{n} (MET {presets[i]})</button>)}</div>}
+          {!init && <div className="chips flat"><button className={'chip ' + (lvl < 0 && !met ? 'on' : '')} onClick={() => { setLvl(-1); setMet('') }}>선택 안 함</button>{['가볍게', '보통', '힘들게'].map((n, i) => <button key={n} className={'chip ' + (lvl === i && !met ? 'on' : '')} onClick={() => { setLvl(i); setMet('') }}>{n} (MET {presets[i]})</button>)}</div>}
           <label className="lab">MET {init ? '' : '직접 입력 (선택)'}<input className="inp" inputMode="decimal" value={met} onChange={e => setMet(clean(e.target.value))} /></label>
           <label className="lab">메모 (가족에게 보여요)<input className="inp" value={memo} onChange={e => setMemo(e.target.value)} /></label>
           <label className="toggle"><span>가족 즐겨찾기에 올리기</span><input type="checkbox" checked={fam} onChange={e => setFam(e.target.checked)} /></label>

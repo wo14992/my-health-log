@@ -99,3 +99,22 @@ h2{font-size:17px;font-weight:400;margin:0}
 .totalbar .inp.sm{height:40px;width:72px}.kc{font-size:20px}
 .cheer{background:#EAF4EA;border:1px solid #CFE5CF;color:#2F4A2E;border-radius:16px;padding:10px 14px;display:flex;flex-direction:column;gap:3px;font-size:14px}
 .cheer .cap{color:#557055}
+/* v0.5 : 입력 화면 스크롤 오류 수정 — 세로 배치 안에서 패널이 줄어들어 잘리던 문제 */
+.main>*{flex-shrink:0}
+.main{-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding-bottom:28px}
+.nav button{font-size:14px}
+.wmsg{background:rgba(255,255,255,.22);border-radius:14px;padding:10px 12px;font-size:14px;line-height:1.45}
+.seg{display:grid;grid-template-columns:1fr 1fr;background:#E3E6EE;border-radius:22px;padding:3px}
+.seg button{border:0;background:transparent;min-height:40px;border-radius:19px;font-size:15px;color:var(--gray)}.seg button.on{background:#fff;color:var(--navy);box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;text-align:center}
+.cal .wd{font-size:12px;color:var(--gray);padding:2px 0}
+.dcell{border:1px solid var(--line);background:#fff;border-radius:10px;min-height:78px;padding:3px 1px;display:flex;flex-direction:column;align-items:center;gap:0;line-height:1.3;color:var(--navy)}
+.dcell.sel{border:2px solid var(--blue)}.dcell.today .dn{background:var(--navy);color:#fff;border-radius:9px;padding:0 6px}
+.dcell.has{background:#F3F8F3}.dcell .dn{font-size:12px}.dcell .ic{font-size:11px;min-height:14px}.dcell .dw{font-size:10.5px}.dcell .dk{font-size:10px;color:var(--gray)}
+.dblank{min-height:78px}
+.kv{display:flex;justify-content:space-between;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line);align-items:flex-start}.kv:last-child{border-bottom:0}
+.kv .k{color:var(--gray);font-size:13px;min-width:48px}.kv .v{text-align:right;font-size:14px;line-height:1.5}
+.stats3{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:10px 16px}.stats3 div{text-align:center}.stats3 b{display:block;font-size:17px;font-weight:400}
+.hbar{height:10px;background:#BBD0FA;border-radius:5px}
+.chart{width:100%;height:auto;display:block}
+.dates{display:flex;gap:8px;align-items:center;padding:0 16px 10px}.dates .inp{height:40px;font-size:14px;padding:0 8px}

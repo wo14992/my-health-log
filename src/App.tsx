@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
-import { supabase, idToEmail, fmtDate, fmtLabel, addDays, korError, readCache, writeCache, clearCache, estKcal } from './supabase'
+import { supabase, idToEmail, fmtDate, fmtLabel, addDays, korError, readCache, writeCache, clearCache, estKcal, weightMsg, type PrevW } from './supabase'
 import { MEALS, type Meal, type Nav, type Profile, type View } from './types'
 import Food, { MealCards, MealsTab, emptySum, loadMealSum, type Sum } from './Food'
 import Workout from './Workout'
+import Stats from './Stats'
 import Admin from './Admin'
 import { TopBar } from './ui'
 
@@ -22,6 +23,18 @@ function useWide() {
 
 export default function App() {
   const wide = useWide()
+  // 입력창 밖을 누르거나 Enter(완료)를 누르면 키보드를 닫습니다. 입력 중인 내용은 그대로 유지됩니다.
+  useEffect(() => {
+    const click = (e: MouseEvent) => {
+      const a = document.activeElement as HTMLElement | null
+      if (!a || !/^(INPUT|TEXTAREA)$/.test(a.tagName)) return
+      if ((e.target as HTMLElement).closest('input,textarea,label,select')) return
+      a.blur()
+    }
+    const key = (e: KeyboardEvent) => { const t = e.target as HTMLElement; if (e.key === 'Enter' && t.tagName === 'INPUT') t.blur() }
+    document.addEventListener('click', click); document.addEventListener('keydown', key)
+    return () => { document.removeEventListener('click', click); document.removeEventListener('keydown', key) }
+  }, [])
   const [session, setSession] = useState<Session | null>(null)
   const [ready, setReady] = useState(false)
   const [me, setMe] = useState<Profile | null | undefined>(undefined)
@@ -66,6 +79,7 @@ export default function App() {
       <div className="app">
         <div className="main">
           {nav.view === 'home' && <Home me={me} date={date} setDate={setDate} go={go} />}
+          {nav.view === 'stats' && <Stats me={me} back={back} />}
           {nav.view === 'workout' && <Workout me={me} date={date} back={back} />}
           {nav.view === 'meals' && <MealsTab me={me} date={date} go={m => go('food', m)} back={back} />}
           {nav.view === 'food' && <Food me={me} date={date} meal={nav.meal} back={back} />}
@@ -73,7 +87,7 @@ export default function App() {
           {nav.view === 'settings' && <Settings me={me} onChange={loadMe} back={back} />}
         </div>
         <div className="nav">
-          {([['home', '홈'], ['workout', '운동'], ['meals', '식단'], ['family', '가족'], ['settings', '설정']] as [View, string][]).map(([t, n]) => (
+          {([['home', '홈'], ['workout', '운동'], ['meals', '식단'], ['stats', '통계'], ['family', '가족'], ['settings', '설정']] as [View, string][]).map(([t, n]) => (
             <button key={t} className={tab === t ? 'on' : ''} onClick={() => go(t)}>{n}</button>
           ))}
         </div>
@@ -195,7 +209,7 @@ function Cheer() {
 }
 
 type WSum = { names: string[]; n: number; min: number | null; kcal: number | null; rest: boolean }
-type Snap = { saved: number | null; last: number | null; sum: Sum; ws: WSum }
+type Snap = { saved: number | null; last: number | null; prev: PrevW | null; sum: Sum; ws: WSum }
 type SessRow = { duration_min: number | null; workout_entries: { name: string; exercises: { met: number | null } | null }[] }
 
 // 체중 입력: 숫자만, 소수점 첫째 자리까지
@@ -204,18 +218,20 @@ const fixWeight = (s: string) => {
   if (i < 0) return t.slice(0, 3)
   return t.slice(0, i).slice(0, 3) + '.' + t.slice(i + 1).replace(/\./g, '').slice(0, 1)
 }
+const optNum = (s: string) => (s.trim() === '' || isNaN(Number(s)) ? null : Number(s))
 
 function Home({ me, date, setDate, go }: { me: Profile; date: string; setDate: (d: string) => void; go: (v: View, m?: Meal) => void }) {
-  const key = `home2:${me.id}:${date}`
-  const blank: Snap = { saved: null, last: null, sum: emptySum(), ws: { names: [], n: 0, min: null, kcal: null, rest: false } }
+  const key = `home3:${me.id}:${date}`
+  const blank: Snap = { saved: null, last: null, prev: null, sum: emptySum(), ws: { names: [], n: 0, min: null, kcal: null, rest: false } }
   const [s, setS] = useState<Snap>(readCache<Snap>(key) ?? blank)
   const [open, setOpen] = useState(false)
-  const [txt, setTxt] = useState('')
+  const [txt, setTxt] = useState(''); const [bf, setBf] = useState(''); const [mm, setMm] = useState('')
   const [msg, setMsg] = useState('')
 
   const load = useCallback(async () => {
-    const [wr, sum, ses, day] = await Promise.all([
+    const [wr, pr, sum, ses, day] = await Promise.all([
       supabase.from('body_weights').select('date,weight_kg').eq('user_id', me.id).lte('date', date).order('date', { ascending: false }).limit(1).maybeSingle(),
+      supabase.from('body_weights').select('date,weight_kg').eq('user_id', me.id).lt('date', date).order('date', { ascending: false }).limit(1).maybeSingle(),
       loadMealSum(me.id, date),
       supabase.from('workout_sessions').select('duration_min,workout_entries(name,exercises(met))').eq('user_id', me.id).eq('date', date).limit(1).maybeSingle(),
       supabase.from('workout_days').select('status').eq('user_id', me.id).eq('date', date).maybeSingle(),
@@ -225,19 +241,29 @@ function Home({ me, date, setDate, go }: { me: Profile; date: string; setDate: (
     const es = r?.workout_entries ?? []
     const ws: WSum = { names: es.map(e => e.name), n: es.length, min: r?.duration_min ?? null,
       kcal: estKcal(es.map(e => e.exercises?.met), r?.duration_min, last), rest: day.data?.status === 'rest' }
-    const snap: Snap = { saved: wr.data && wr.data.date === date ? last : null, last, sum, ws }
+    const prev: PrevW | null = pr.data ? { w: Number(pr.data.weight_kg), date: pr.data.date as string } : null
+    const snap: Snap = { saved: wr.data && wr.data.date === date ? last : null, last, prev, sum, ws }
     setS(snap); writeCache(key, snap)
   }, [me.id, date, key])
 
   useEffect(() => { setS(readCache<Snap>(key) ?? blank); load() }, [key]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { load() }, [load])
 
-  function openSheet() { setMsg(''); setTxt((s.saved ?? s.last)?.toFixed(1) ?? ''); setOpen(true) }
+  async function openSheet() {
+    setMsg(''); setTxt((s.saved ?? s.last)?.toFixed(1) ?? ''); setBf(''); setMm(''); setOpen(true)
+    const { data } = await supabase.from('body_compositions').select('body_fat_pct,muscle_kg').eq('user_id', me.id).eq('date', date).maybeSingle()
+    if (data) { setBf(data.body_fat_pct != null ? String(data.body_fat_pct) : ''); setMm(data.muscle_kg != null ? String(data.muscle_kg) : '') }
+  }
   async function save() {
     const v = Number(txt)
     if (!txt || isNaN(v) || v < 20 || v > 300) { setMsg('체중을 20~300 사이 숫자로 입력해 주세요'); return }
     const { error } = await supabase.from('body_weights').upsert({ date, weight_kg: Math.round(v * 10) / 10 }, { onConflict: 'user_id,date' })
-    if (error) setMsg('저장하지 못했어요: ' + error.message); else { setOpen(false); load() }
+    if (error) { setMsg('저장하지 못했어요: ' + error.message); return }
+    if (bf.trim() !== '' || mm.trim() !== '') {
+      const c = await supabase.from('body_compositions').upsert({ date, body_fat_pct: optNum(bf), muscle_kg: optNum(mm) }, { onConflict: 'user_id,date' })
+      if (c.error) { setMsg('체성분을 저장하지 못했어요: ' + c.error.message); return }
+    }
+    setOpen(false); load()
   }
   const dayKcal = Math.round(MEALS.reduce((a, [k]) => a + s.sum[k].kcal, 0))
   const ws = s.ws
@@ -253,6 +279,7 @@ function Home({ me, date, setDate, go }: { me: Profile; date: string; setDate: (
       </div>
       <div className="card peach">
         <div className="row"><h2>나의 체중</h2><span className="big">{s.saved ?? '--'} kg</span></div>
+        {s.saved !== null && <div className="wmsg">{weightMsg(s.saved, s.prev, date)}</div>}
         <button className="btn white" onClick={openSheet}>{s.saved === null ? '기록하기' : '수정하기'}</button>
       </div>
       <button className="card green cardbtn" onClick={() => go('workout')} aria-label="운동 기록">
@@ -269,6 +296,11 @@ function Home({ me, date, setDate, go }: { me: Profile; date: string; setDate: (
           <div className="wrap"><input className="wbig" autoFocus inputMode="decimal" aria-label="체중(kg)" placeholder="00.0" value={txt}
             onChange={e => setTxt(fixWeight(e.target.value))} onKeyDown={e => e.key === 'Enter' && save()} /><span className="kg">kg</span></div>
           <div className="cap center-t">소수점 첫째 자리까지 입력해요 (예: 82.7)</div>
+          <details><summary className="cap" style={{ minHeight: 40, display: 'flex', alignItems: 'center' }}>체지방률·근육량 (선택)</summary>
+            <div className="grid2" style={{ marginTop: 6 }}>
+              <label className="lab">체지방률 (%)<input className="inp" inputMode="decimal" value={bf} onChange={e => setBf(fixWeight(e.target.value))} /></label>
+              <label className="lab">근육량 (kg)<input className="inp" inputMode="decimal" value={mm} onChange={e => setMm(fixWeight(e.target.value))} /></label>
+            </div></details>
           <div className="msg">{msg}</div>
           <button className="btn dark" onClick={save}>완료</button>
         </div>

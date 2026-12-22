@@ -41,10 +41,11 @@ export function MealCards({ sum, go }: { sum: Sum; go: (m: Meal) => void }) {
   )
 }
 
-export type FoodRow = { id: string; name: string; serving_label: string; kcal: number; carb_g: number | null; protein_g: number | null; fat_g: number | null; memo: string | null; family_fav: boolean }
+export type FoodRow = { id: string; name: string; serving_label: string; kcal: number; carb_g: number | null; protein_g: number | null; fat_g: number | null; sugar_g: number | null; sodium_mg: number | null; memo: string | null; family_fav: boolean }
 type Draft = Omit<FoodRow, 'id' | 'family_fav'> & { id: string | null }
 type Item = { id: string; food_id: string | null; name: string; kcal_per_serving: number; servings: number }
 type Form = { kind: 'new' | 'once' | 'edit'; init?: FoodRow; name?: string }
+const nutr = (f: FoodRow) => [f.carb_g != null && `탄 ${f.carb_g}g`, f.protein_g != null && `단 ${f.protein_g}g`, f.fat_g != null && `지 ${f.fat_g}g`, f.sugar_g != null && `당 ${f.sugar_g}g`, f.sodium_mg != null && `나 ${f.sodium_mg}mg`].filter(Boolean).join(' ')
 const num = (s: string) => (s.trim() === '' ? null : Number(s))
 
 export default function Food({ me, date, meal, back }: { me: Profile; date: string; meal: Meal; back: () => void }) {
@@ -84,7 +85,7 @@ export default function Food({ me, date, meal, back }: { me: Profile; date: stri
     if (same) { const r = await supabase.from('meal_items').update({ servings: same.servings + 1 }).eq('id', same.id); if (r.error) throw r.error; return }
     const mid = await ensureMeal()
     const { error } = await supabase.from('meal_items').insert({ meal_id: mid, food_id: f.id, name: f.name, kcal_per_serving: f.kcal,
-      carb_g: f.carb_g, protein_g: f.protein_g, fat_g: f.fat_g, servings: 1 })
+      carb_g: f.carb_g, protein_g: f.protein_g, fat_g: f.fat_g, sugar_g: (f as FoodRow).sugar_g ?? null, sodium_mg: (f as FoodRow).sodium_mg ?? null, servings: 1 })
     if (error) throw error
   })
   const setServ = (it: Item, s: number) => wrap(async () => {
@@ -93,7 +94,7 @@ export default function Food({ me, date, meal, back }: { me: Profile; date: stri
   })
   const toggleSkip = () => wrap(async () => { await ensureMeal(!skipped) })
   const copyYesterday = () => wrap(async () => {
-    const { data } = await supabase.from('meals').select('meal_items(food_id,name,kcal_per_serving,carb_g,protein_g,fat_g,servings)')
+    const { data } = await supabase.from('meals').select('meal_items(food_id,name,kcal_per_serving,carb_g,protein_g,fat_g,sugar_g,sodium_mg,servings)')
       .eq('user_id', me.id).eq('date', addDays(date, -1)).eq('meal_type', meal).maybeSingle()
     const src = (data as { meal_items: Record<string, unknown>[] } | null)?.meal_items ?? []
     if (src.length === 0) throw new Error('전날 같은 식사의 기록이 없어요')
@@ -137,7 +138,7 @@ export default function Food({ me, date, meal, back }: { me: Profile; date: stri
         <div className="panel">
           {results.map(f => (
             <div className="prow" key={f.id}>
-              <button className="rowmain" disabled={busy} onClick={() => { addFood(f); setQ('') }}><div className="t">{f.name}</div><div className="cap">{f.serving_label} · {f.kcal} kcal{f.memo ? ' · ' + f.memo : ''}</div></button>
+              <button className="rowmain" disabled={busy} onClick={() => { addFood(f); setQ('') }}><div className="t">{f.name}</div><div className="cap">{f.serving_label} · {f.kcal} kcal{nutr(f) ? ' · ' + nutr(f) : ''}{f.memo ? ' · ' + f.memo : ''}</div></button>
               <button className="mini ghost" aria-label="내 즐겨찾기" onClick={() => favs.toggle(f.id)}>{favs.ids.has(f.id) ? '★' : '☆'}</button>
               <button className="mini ghost" aria-label="수정" onClick={() => setForm({ kind: 'edit', init: f })}>✎</button>
             </div>
@@ -186,13 +187,13 @@ function FoodForm({ form, foods, onBack, onSaved }: { form: Form; foods: FoodRow
   const [name, setName] = useState(init?.name ?? form.name ?? ''); const [kcal, setKcal] = useState(init ? String(init.kcal) : '')
   const [label, setLabel] = useState(init?.serving_label ?? '1인분')
   const [carb, setCarb] = useState(init?.carb_g != null ? String(init.carb_g) : ''); const [pro, setPro] = useState(init?.protein_g != null ? String(init.protein_g) : '')
-  const [fat, setFat] = useState(init?.fat_g != null ? String(init.fat_g) : ''); const [memo, setMemo] = useState(init?.memo ?? '')
+  const [fat, setFat] = useState(init?.fat_g != null ? String(init.fat_g) : ''); const [sug, setSug] = useState(init?.sugar_g != null ? String(init.sugar_g) : ''); const [sod, setSod] = useState(init?.sodium_mg != null ? String(init.sodium_mg) : ''); const [memo, setMemo] = useState(init?.memo ?? '')
   const [fam, setFam] = useState(init?.family_fav ?? false); const [msg, setMsg] = useState('')
 
   async function save() {
     if (!once && !name.trim()) { setMsg('음식명을 입력해 주세요'); return }
-    if (kcal.trim() === '' || isNaN(Number(kcal)) || Number(kcal) < 0) { setMsg('칼로리를 숫자로 입력해 주세요'); return }
-    const row = { name: name.trim() || '직접 입력', serving_label: label.trim() || '1인분', kcal: Number(kcal), carb_g: num(carb), protein_g: num(pro), fat_g: num(fat), memo: memo.trim() || null }
+    if (kcal.trim() === '' || isNaN(Number(kcal)) || Number(kcal) < 0) { setMsg('칼로리(숫자)만 입력하면 저장할 수 있어요'); return }
+    const row = { name: name.trim() || '직접 입력', serving_label: label.trim() || '1인분', kcal: Number(kcal), carb_g: num(carb), protein_g: num(pro), fat_g: num(fat), sugar_g: num(sug), sodium_mg: num(sod), memo: memo.trim() || null }
     if (once) { onSaved({ id: null, ...row }, true); return }
     if (foods.some(f => f.id !== init?.id && norm(f.name) === norm(row.name) && norm(f.serving_label) === norm(row.serving_label))) { setMsg('이미 등록된 음식이에요: ' + row.name); return }
     const r = init ? await supabase.from('foods').update({ ...row, family_fav: fam }).eq('id', init.id).select('id').single()
@@ -221,9 +222,9 @@ function FoodForm({ form, foods, onBack, onSaved }: { form: Form; foods: FoodRow
       </div>
       {!once && (
         <div className="panel">
-          <div className="phead"><h2>영양성분·메모</h2><span className="cap">선택</span></div>
+          <div className="phead"><h2>영양성분·메모</h2><span className="cap">모두 선택 입력</span></div>
           <div className="pbody">
-            {field('탄수화물 (g)', carb, setCarb, true)}{field('단백질 (g)', pro, setPro, true)}{field('지방 (g)', fat, setFat, true)}
+            {field('탄수화물 (g)', carb, setCarb, true)}{field('단백질 (g)', pro, setPro, true)}{field('지방 (g)', fat, setFat, true)}{field('당류 (g)', sug, setSug, true)}{field('나트륨 (mg)', sod, setSod, true)}
             {field('메모 (가족에게 보여요)', memo, setMemo)}
             <label className="toggle"><span>가족 즐겨찾기에 올리기</span><input type="checkbox" checked={fam} onChange={e => setFam(e.target.checked)} /></label>
           </div>

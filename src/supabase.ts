@@ -42,3 +42,17 @@ export const estKcal = (mets: (number | null | undefined)[], min: number | null 
   if (!m.length || !min || !kg) return null
   return Math.round((m.reduce((a, b) => a + b, 0) / m.length) * kg * (min / 60))
 }
+
+// 체중 변화 안내: 저장된 이전 날짜의 기록과 비교 (같은 날짜 수정은 이전 날짜 기록 기준)
+export type PrevW = { w: number; date: string }
+export function weightMsg(cur: number, prev: PrevW | null, date: string): string {
+  if (!prev) return '첫 체중 기록을 완료했어요! 🎉'
+  const gap = Math.max(1, Math.round((Date.parse(date) - Date.parse(prev.date)) / 86400000))
+  const base = gap === 1 ? '어제' : `${gap}일 전`
+  const t = Math.round(cur * 10) - Math.round(prev.w * 10) // 0.1kg 단위 정수로 계산해 소수점 오차 방지
+  const kg = Number((Math.abs(t) / 10).toFixed(1))
+  const pick = (a: string[]) => a[Number(date.slice(-2)) % a.length]
+  if (t < 0) return pick([`${base}보다 ${kg}kg 가벼워졌어요!`, `${base}보다 ${kg}kg 줄었어요! 꾸준히 기록하고 있네요.`, `꾸준히 기록하고 있네요! ${base}보다 ${kg}kg 감소했어요.`])
+  if (t > 0) return pick([`${base}보다 ${kg}kg 늘었어요. 변화도 기록의 일부예요!`, `오늘은 ${base}보다 조금 무거워졌네요. 꾸준히 관리해 봐요!`])
+  return pick([`${gap === 1 ? '어제와' : base + '과'} 동일해요! 안정적으로 기록을 이어가고 있어요!`])
+}
