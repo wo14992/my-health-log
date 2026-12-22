@@ -1,0 +1,19 @@
+import { createClient } from '@supabase/supabase-js'
+
+// 아래 두 값은 웹사이트에 공개되어도 되는 값입니다. (secret 키는 절대 넣지 않습니다)
+const URL = 'https://izgbpasufqwffwdawarl.supabase.co'
+const PUBLISHABLE_KEY = 'sb_publishable__z0W9bEi3m8JHYfDK1BAuQ_Iu57KDe1'
+
+export const supabase = createClient(URL, PUBLISHABLE_KEY)
+
+// 아이디를 내부용 이메일로 바꿔서 로그인합니다. (화면에는 아이디만 보입니다)
+export const idToEmail = (id: string) => `${id.trim().toLowerCase()}@healthlog-app.com`
+
+export const fmtDate = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+
+export const korError = (m: string) =>
+  m.includes('Invalid login') ? '아이디 또는 비밀번호가 틀렸어요'
+  : m.includes('already registered') ? '이미 있는 아이디예요'
+  : m.includes('at least') ? '비밀번호는 6자 이상으로 해주세요'
+  : m
