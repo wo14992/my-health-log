@@ -35,3 +35,10 @@ export const writeCache = (k: string, v: unknown) => { try { localStorage.setIte
 export const clearCache = () => {
   try { Object.keys(localStorage).filter(k => k.startsWith('hl_')).forEach(k => localStorage.removeItem(k)) } catch { /* 무시 */ }
 }
+
+// 운동 소모 칼로리 추정: 평균 MET × 체중(kg) × 시간(h). 정보가 부족하면 null (임의 수치를 만들지 않음)
+export const estKcal = (mets: (number | null | undefined)[], min: number | null | undefined, kg: number | null | undefined) => {
+  const m = mets.filter((x): x is number => typeof x === 'number')
+  if (!m.length || !min || !kg) return null
+  return Math.round((m.reduce((a, b) => a + b, 0) / m.length) * kg * (min / 60))
+}
