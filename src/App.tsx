@@ -171,6 +171,29 @@ function DateBar({ date, setDate }: { date: string; setDate: (d: string) => void
   )
 }
 
+// 가족 응원 문구: 관리 일수 = 가입일부터 오늘까지 (접속 횟수가 아니라 가입 데이터 기준)
+const daysSince = (iso: string) => {
+  const j = new Date(iso), t = new Date()
+  const a = new Date(j.getFullYear(), j.getMonth(), j.getDate()), b = new Date(t.getFullYear(), t.getMonth(), t.getDate())
+  return Math.round((b.getTime() - a.getTime()) / 86400000) + 1
+}
+function Cheer() {
+  const [m, setM] = useState<{ nickname: string; joined_at: string }[]>(readCache('cheer') ?? [])
+  useEffect(() => {
+    supabase.from('profiles').select('nickname,joined_at').order('joined_at').then(({ data }) => {
+      const list = ((data ?? []) as { nickname: string; joined_at?: string }[]).filter(x => x.joined_at) as { nickname: string; joined_at: string }[]
+      setM(list); writeCache('cheer', list)
+    })
+  }, [])
+  if (m.length === 0) return null
+  return (
+    <div className="cheer">
+      {m.map(x => <div key={x.nickname}>🌱 {x.nickname}님은 <b>{daysSince(x.joined_at)}일째</b> 건강관리 중입니다!</div>)}
+      {m.length > 1 && <div className="cap">우리 가족 모두 건강관리를 이어가고 있어요. 서로 응원해요!</div>}
+    </div>
+  )
+}
+
 type WSum = { names: string[]; n: number; min: number | null; kcal: number | null; rest: boolean }
 type Snap = { saved: number | null; last: number | null; sum: Sum; ws: WSum }
 type SessRow = { duration_min: number | null; workout_entries: { name: string; exercises: { met: number | null } | null }[] }
@@ -223,6 +246,7 @@ function Home({ me, date, setDate, go }: { me: Profile; date: string; setDate: (
     <>
       <div className="row"><b>MY HEALTH LOG</b><span className="cap">{me.nickname}</span></div>
       <DateBar date={date} setDate={setDate} />
+      <Cheer />
       <div className="card navy">
         <div className="row"><h2>먹었어요</h2><span className="t">{dayKcal.toLocaleString()} kcal</span></div>
         <MealCards sum={s.sum} go={m => go('food', m)} />

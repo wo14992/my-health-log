@@ -75,3 +75,27 @@ h2{font-size:17px;font-weight:400;margin:0}
 .frame .app{max-width:none}
 .admin{flex:1;max-width:560px;height:calc(100vh - 48px);overflow:auto}
 .adminin{display:flex;flex-direction:column;gap:12px;padding-bottom:24px}
+/* v0.4 */
+.searchbox{display:flex;align-items:center;gap:8px;height:54px;background:#fff;border:1.5px solid #CBD1DC;border-radius:27px;padding:0 8px 0 18px;box-shadow:0 2px 8px rgba(30,42,74,.08)}
+.searchbox:focus-within{border-color:var(--blue)}
+.searchbox input{flex:1;min-width:0;border:0;outline:0;background:transparent;font-size:17px;height:100%}
+.sico{font-size:18px}.clear{width:40px;height:40px;border:0;background:transparent;color:var(--gray);font-size:16px}
+.rowmain{flex:1;min-width:0;text-align:left;border:0;background:transparent;padding:6px 0;color:inherit;min-height:44px}
+.rowmain .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.addnew{color:var(--blue)}
+.favs>summary{list-style:none;min-height:44px;display:flex;align-items:center;gap:8px;font-size:14px;color:var(--gray);cursor:pointer;padding:0 6px}
+.favs>summary::-webkit-details-marker{display:none}
+.favs>summary::after{content:'▾';margin-left:auto}.favs[open]>summary::after{content:'▴'}
+.favs .panel{margin-top:2px}
+.sect{padding:8px 16px;font-size:12.5px;color:var(--gray);background:#FAFBFC;border-bottom:1px solid var(--line)}
+.sect.plainsect{background:transparent;border:0;padding:4px 6px 0}
+.empty{padding:18px;border:1.5px dashed #CBD1DC;border-radius:16px;text-align:center;font-size:13px;color:var(--gray);background:#fff}
+.fcard,.ecard{background:#fff;border:1px solid var(--line);border-radius:16px;padding:10px 12px;display:flex;align-items:center;gap:6px;min-height:62px}
+.ecard{flex-direction:column;align-items:stretch;gap:10px}
+.ecard .row{align-items:center}.srow{display:flex;align-items:center;gap:8px}
+.pfoot.slim{padding:0;gap:8px}
+.totalbar{position:sticky;bottom:-16px;margin:auto -12px -16px;padding:10px 16px;background:#fff;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;z-index:2}
+.totalbar.col{flex-direction:column;align-items:stretch;gap:2px}.totalbar .kcalbig{font-size:26px}
+.totalbar .inp.sm{height:40px;width:72px}.kc{font-size:20px}
+.cheer{background:#EAF4EA;border:1px solid #CFE5CF;color:#2F4A2E;border-radius:16px;padding:10px 14px;display:flex;flex-direction:column;gap:3px;font-size:14px}
+.cheer .cap{color:#557055}
