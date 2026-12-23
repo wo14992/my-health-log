@@ -7,6 +7,8 @@ import Workout from './Workout'
 import Stats from './Stats'
 import Admin from './Admin'
 import { TopBar } from './ui'
+import InstallCard from './Install'
+import { useNewVersion } from './pwa'
 
 const LOCK = '🔒 ! 이 기록은 저만 알고 있을래요!'
 const HOME: Nav = { view: 'home', meal: 'breakfast' }
@@ -23,6 +25,7 @@ function useWide() {
 
 export default function App() {
   const wide = useWide()
+  const newVer = useNewVersion()
   // 입력창 밖을 누르거나 Enter(완료)를 누르면 키보드를 닫습니다. 입력 중인 내용은 그대로 유지됩니다.
   useEffect(() => {
     const click = (e: MouseEvent) => {
@@ -86,6 +89,7 @@ export default function App() {
           {nav.view === 'family' && <Family me={me} back={back} />}
           {nav.view === 'settings' && <Settings me={me} onChange={loadMe} back={back} />}
         </div>
+        {newVer && <div className="upd"><span>새 버전이 있어요</span><button onClick={() => location.reload()}>새로고침</button></div>}
         <div className="nav">
           {([['home', '홈'], ['workout', '운동'], ['meals', '식단'], ['stats', '통계'], ['family', '가족'], ['settings', '설정']] as [View, string][]).map(([t, n]) => (
             <button key={t} className={tab === t ? 'on' : ''} onClick={() => go(t)}>{n}</button>
@@ -381,6 +385,7 @@ function Settings({ me, onChange, back }: { me: Profile; onChange: () => void; b
   return (
     <>
       <TopBar title="설정" onBack={back} />
+      <InstallCard />
       <div className="card plain">
         <h2>닉네임</h2>
         <div className="row"><input className="field" aria-label="닉네임" value={nick} onChange={e => setNick(e.target.value)} /><button className="btn sm" onClick={saveNick}>저장</button></div>
