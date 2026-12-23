@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { supabase, fmtLabel, estKcal } from './supabase'
+import { supabase, fmtLabel, estKcalW, effMinutes } from './supabase'
 import { TopBar } from './ui'
 import { useFavs, norm, dupMsg } from './fav'
 import type { Profile } from './types'
@@ -81,8 +81,7 @@ export default function Workout({ me, date, back }: { me: Profile; date: string;
     await markDone(); setQ('')
   })
   const saveEntry = (e: EntryRow, t: RT, d: Draft) => run(async () => {
-    const hasDur = t === 'duration' || t === 'duration_distance'
-    const u = await supabase.from('workout_entries').update({ duration_sec: hasDur && N(d.dur) ? Math.round(N(d.dur)! * 60) : null,
+    const u = await supabase.from('workout_entries').update({ duration_sec: N(d.dur) && N(d.dur)! > 0 ? Math.round(N(d.dur)! * 60) : null,
       distance_m: t === 'duration_distance' && N(d.dist) ? Math.round(N(d.dist)! * 1000) : null }).eq('id', e.id)
     if (u.error) throw u.error
     const del = await supabase.from('workout_sets').delete().eq('entry_id', e.id); if (del.error) throw del.error
@@ -114,9 +113,10 @@ export default function Workout({ me, date, back }: { me: Profile; date: string;
 
   if (form) return <ExerciseForm form={form} exs={exs} onBack={() => setForm(null)} onSaved={async (x, isNew) => { setForm(null); if (x && isNew) await addEx(x); else await load() }} />
 
-  const minutes = N(dur)
-  const kcal = estKcal(entries.map(e => e.exercises?.met), minutes, kg)
-  const why = entries.length === 0 ? '' : !minutes ? '총 운동 시간을 입력하면 소모 칼로리가 계산돼요' : kg === null ? '체중을 먼저 기록하면 계산돼요' : entries.some(e => e.exercises?.met == null) ? '강도(MET) 정보가 없는 운동이 있어 계산할 수 없어요' : ''
+  const hasEntryTime = entries.some(e => e.duration_sec && e.duration_sec > 0)
+  const minutes = effMinutes(entries, N(dur))
+  const kcal = estKcalW(entries.map(e => ({ met: e.exercises?.met ?? null, sec: e.duration_sec })), minutes, kg)
+  const why = entries.length === 0 ? '' : !minutes ? '운동 시간을 입력하면 소모 칼로리가 계산돼요' : kg === null ? '체중을 먼저 기록하면 계산돼요' : entries.some(e => e.exercises?.met == null) ? '강도(MET) 정보가 없는 운동이 있어 계산할 수 없어요' : ''
   const favRow = (x: Ex, k: string) => (
     <div className="prow" key={k + x.id}>
       <button className="rowmain" disabled={busy} onClick={() => addEx(x)}><div className="t">{x.name}</div><div className="cap">{x.category} · {typeName(x.record_type)}</div></button>
@@ -164,11 +164,13 @@ export default function Workout({ me, date, back }: { me: Profile; date: string;
 
       <div className="totalbar col">
         <div className="row">
-          <label className="row"><span className="note">총 운동 시간</span>
-            <input className="inp sm" inputMode="numeric" aria-label="총 운동 시간(분)" value={dur} onChange={e => setDur(clean(e.target.value))} onBlur={() => saveDur(dur)} /><span className="cap">분</span></label>
+          {hasEntryTime
+            ? <span><span className="note">총 운동 시간 </span><span className="kc">{minutes}분</span> <span className="cap">(운동별 합산)</span></span>
+            : <label className="row"><span className="note">총 운동 시간</span>
+              <input className="inp sm" inputMode="numeric" aria-label="총 운동 시간(분)" value={dur} onChange={e => setDur(clean(e.target.value))} onBlur={() => saveDur(dur)} /><span className="cap">분</span></label>}
           <span className="kc">{kcal !== null ? `약 ${kcal} kcal` : '--'} <span className="cap">(추정)</span></span>
         </div>
-        <div className="cap">{why || '소모 칼로리는 정확한 측정값이 아닌 추정치예요'}</div>
+        <div className="cap">{why || (hasEntryTime ? '운동별 시간을 모두 합친 값이에요. 소모 칼로리는 추정치예요' : '운동 카드에 시간을 적으면 자동으로 합산돼요. 소모 칼로리는 추정치예요')}</div>
       </div>
     </>
   )
@@ -194,6 +196,7 @@ function EntryCard({ e, busy, onSave, onDelete }: { e: EntryRow; busy: boolean; 
           <button className="mini ghost" aria-label="세트 삭제" disabled={d.sets.length === 1} onClick={() => setD({ ...d, sets: d.sets.filter((_, j) => j !== i) })}>✕</button>
         </div>
       ))}
+      {sets && <div className="srow"><span className="setno">시간</span><input className="inp sm" inputMode="decimal" aria-label={`${e.name} 운동 시간(분)`} placeholder="선택" value={d.dur} onChange={ev => setD({ ...d, dur: clean(ev.target.value) })} /><span className="cap">분 (선택)</span></div>}
       {!sets && <div className="srow"><span className="setno">시간</span><input className="inp sm" inputMode="decimal" aria-label="시간(분)" value={d.dur} onChange={ev => setD({ ...d, dur: clean(ev.target.value) })} /><span className="cap">분</span></div>}
       {t === 'duration_distance' && <div className="srow"><span className="setno">거리</span><input className="inp sm" inputMode="decimal" aria-label="거리(km)" value={d.dist} onChange={ev => setD({ ...d, dist: clean(ev.target.value) })} /><span className="cap">km</span></div>}
       <div className="row">

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { supabase } from './supabase'
 import type { Profile } from './types'
+import Export from './Export'
 
 type Member = { id: string; nickname: string; shared: number }
 const FLAG_KEYS = ['weight', 'body_comp', 'diet_detail', 'diet_stats', 'workout_detail', 'workout_stats', 'profile_info']
@@ -56,6 +57,7 @@ export default function Admin({ me }: { me: Profile }) {
         <button className="btn" onClick={invite}>초대코드 만들기 (3일, 1회용)</button>
         {code && <div className="huge">{code}</div>}
       </div>
+      <Export me={me} />
       <div className="card plain">
         <h2>백업</h2>
         <div className="note">내 기록과 가족 음식·운동 목록을 JSON 파일로 저장합니다. 가끔 직접 내려받아 보관하세요.</div>
@@ -66,7 +68,7 @@ export default function Admin({ me }: { me: Profile }) {
         <a className="btn lnk" href="https://supabase.com/dashboard" target="_blank" rel="noreferrer">Supabase 데이터 보기</a>
         <a className="btn lnk" href="https://vercel.com/dashboard" target="_blank" rel="noreferrer">Vercel 배포 보기</a>
       </div>
-      <div className="note">v0.2 · 준비 중: AI용 내보내기(PDF·CSV), 운동·통계 관리</div>
+      <div className="note">v0.6</div>
       <div className="msg" style={{ color: '#2457C5' }}>{msg}</div>
     </div>
   )

@@ -105,7 +105,7 @@ function CalendarView({ target, flags, self }: { target: string; flags: Flags; s
 }
 
 type MealD = { meal_type: string; skipped: boolean; meal_items: { name: string; servings: number; kcal_per_serving: number }[] }
-type SesD = { duration_min: number | null; workout_entries: { name: string; duration_sec: number | null; distance_m: number | null; workout_sets: { set_no: number; weight_kg: number | null; reps: number | null }[] }[] }
+type SesD = { workout_entries: { name: string }[] }
 
 function DayDetail({ target, date, day, flags, self }: { target: string; date: string; day?: Day; flags: Flags; self: boolean }) {
   const [meals, setMeals] = useState<MealD[]>([]); const [ses, setSes] = useState<SesD | null>(null)
@@ -113,18 +113,12 @@ function DayDetail({ target, date, day, flags, self }: { target: string; date: s
     (async () => {
       const [m, s] = await Promise.all([
         supabase.from('meals').select('meal_type,skipped,meal_items(name,servings,kcal_per_serving)').eq('user_id', target).eq('date', date),
-        supabase.from('workout_sessions').select('duration_min,workout_entries(name,duration_sec,distance_m,workout_sets(set_no,weight_kg,reps))').eq('user_id', target).eq('date', date).limit(1).maybeSingle(),
+        supabase.from('workout_sessions').select('workout_entries(name)').eq('user_id', target).eq('date', date).limit(1).maybeSingle(),
       ])
       setMeals((m.data ?? []) as MealD[]); setSes((s.data ?? null) as SesD | null)
     })()
   }, [target, date])
   const order = ['breakfast', 'lunch', 'dinner', 'snack']
-  const sets = (e: SesD['workout_entries'][number]) => {
-    const a = [...e.workout_sets].sort((x, y) => x.set_no - y.set_no)
-    if (e.distance_m) return `${e.distance_m / 1000}km · ${Math.round((e.duration_sec ?? 0) / 60)}분`
-    if (e.duration_sec && a.length === 0) return `${Math.round(e.duration_sec / 60)}분`
-    return a.map(s => (s.weight_kg != null ? `${s.weight_kg}×${s.reps ?? '-'}` : `${s.reps}회`)).join(', ')
-  }
   const dd = flags.diet_detail, wd = flags.workout_detail
 
   return (
@@ -137,9 +131,10 @@ function DayDetail({ target, date, day, flags, self }: { target: string; date: s
         )) : '기록 없음')
           : visD(flags) ? (day?.diet_n ? `총 ${Math.round(day.diet_kcal ?? 0)} kcal (상세는 비공개)` : '기록 없음') : LOCK}</span></div>
       <div className="kv"><span className="k">운동</span><span className="v">
-        {wd ? (ses && ses.workout_entries.length ? <>{ses.workout_entries.map((e, i) => <div key={i}>{e.name} · {sets(e)}</div>)}<div className="cap">{ses.duration_min ? ses.duration_min + '분' : ''}{day?.workout_kcal != null ? ` · 약 ${day.workout_kcal} kcal(추정)` : ''}</div></>
-          : day?.workout_status === 'rest' ? '쉬는 날' : '기록 없음')
-          : visK(flags) ? (day?.workout_status === 'rest' ? '쉬는 날' : day?.workout_min || day?.workout_n ? `${day.workout_min ?? '-'}분${day.workout_kcal != null ? ` · 약 ${day.workout_kcal} kcal(추정)` : ''} (상세는 비공개)` : '기록 없음') : LOCK}</span></div>
+        {wd ? (ses && ses.workout_entries.length ? ses.workout_entries.map(e => e.name).join(', ') : day?.workout_status === 'rest' ? '쉬는 날' : '기록 없음')
+          : visK(flags) ? (day?.workout_status === 'rest' ? '쉬는 날' : day?.workout_n ? `${day.workout_n}종목 (종류는 비공개)` : '기록 없음') : LOCK}</span></div>
+      <div className="kv"><span className="k">운동 시간</span><span className="v">
+        {visK(flags) ? (day?.workout_min ? <>총 {day.workout_min}분{day.workout_kcal != null && <div className="cap">약 {day.workout_kcal} kcal (추정)</div>}</> : day?.workout_n ? '시간 기록 없음' : day?.workout_status === 'rest' ? '-' : '기록 없음') : LOCK}</span></div>
       {self && <div className="kv"><span className="k" /><span className="cap v">소모 칼로리는 추정치예요</span></div>}
     </div>
   )
@@ -150,6 +145,7 @@ const METRICS: [Metric, string, string, 'line' | 'bar'][] = [
   ['weight', '몸무게', 'kg', 'line'], ['fat', '체지방률', '%', 'line'], ['muscle', '근육량', 'kg', 'line'], ['kcal', '섭취 칼로리', 'kcal', 'bar'],
   ['wmin', '운동 시간', '분', 'bar'], ['wkcal', '소모 칼로리(추정)', 'kcal', 'bar'], ['wcnt', '운동 횟수', '개', 'bar'], ['freq', '종류별 빈도', '회', 'bar'],
 ]
+const SHORT: Record<string, string> = { wkcal: '소모 칼로리', freq: '종류별 빈도' }
 const PERIODS: [string, string, number][] = [['1w', '1주', 7], ['1m', '1개월', 30], ['3m', '3개월', 90], ['6m', '6개월', 180], ['1y', '1년', 365], ['custom', '직접 설정', 0]]
 
 function GraphView({ target, flags }: { target: string; flags: Flags }) {
@@ -192,11 +188,18 @@ function GraphView({ target, flags }: { target: string; flags: Flags }) {
 
   return (
     <>
-      <div className="chips flat" style={{ padding: 0 }}>{METRICS.map(m => <button key={m[0]} className={'chip ' + (metric === m[0] ? 'on' : '')} onClick={() => setMetric(m[0])}>{m[1]}</button>)}</div>
-      <div className="chips flat" style={{ padding: 0 }}>{PERIODS.map(x => <button key={x[0]} className={'chip ' + (per === x[0] ? 'on' : '')} onClick={() => setPer(x[0])}>{x[1]}</button>)}</div>
-      {per === 'custom' && <div className="panel"><div className="dates" style={{ paddingTop: 10 }}>
-        <input className="inp" type="date" aria-label="시작일" value={cFrom} max={cTo} onChange={e => setCFrom(e.target.value)} /><span>~</span>
-        <input className="inp" type="date" aria-label="종료일" value={cTo} max={today} onChange={e => setCTo(e.target.value)} /></div></div>}
+      <div className="panel">
+        <div className="phead"><h2>① 측정 항목</h2><span className="cap">무엇을 확인할까요?</span></div>
+        <div className="opt3 m">{METRICS.map(m => <button key={m[0]} className={metric === m[0] ? 'on' : ''} onClick={() => setMetric(m[0])}>{SHORT[m[0]] ?? m[1]}</button>)}</div>
+      </div>
+      <div className="panel">
+        <div className="phead"><h2>② 조회 기간</h2><span className="cap">{per === 'custom' ? `${from.slice(5)} ~ ${to.slice(5)}` : `오늘까지 ${p[1]}`}</span></div>
+        <div className="opt3 p">{PERIODS.map(x => <button key={x[0]} className={per === x[0] ? 'on' : ''} onClick={() => setPer(x[0])}>{x[1]}</button>)}</div>
+        {per === 'custom' && <div className="dates">
+          <input className="inp" type="date" aria-label="시작일" value={cFrom} max={cTo} onChange={e => setCFrom(e.target.value)} /><span>~</span>
+          <input className="inp" type="date" aria-label="종료일" value={cTo} max={today} onChange={e => setCTo(e.target.value)} /></div>}
+      </div>
+      <div className="sect plainsect">③ 통계 그래프 · {meta[1]} · {per === 'custom' ? '직접 설정' : p[1]}</div>
       <div className="panel">
         <div className="phead"><h2>{meta[1]}</h2><span className="cap">{from.slice(5)} ~ {to.slice(5)}</span></div>
         {!visible ? <div className="prow">{LOCK}</div>

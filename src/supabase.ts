@@ -56,3 +56,17 @@ export function weightMsg(cur: number, prev: PrevW | null, date: string): string
   if (t > 0) return pick([`${base}보다 ${kg}kg 늘었어요. 변화도 기록의 일부예요!`, `오늘은 ${base}보다 조금 무거워졌네요. 꾸준히 관리해 봐요!`])
   return pick([`${gap === 1 ? '어제와' : base + '과'} 동일해요! 안정적으로 기록을 이어가고 있어요!`])
 }
+
+// 하루 총 운동 시간: 운동별 시간이 있으면 합산, 없으면 기존 '총 운동 시간'을 사용 (이전 기록 보호)
+export const effMinutes = (es: { duration_sec: number | null }[], sessionMin: number | null | undefined) => {
+  const t = es.filter(e => e.duration_sec && e.duration_sec > 0)
+  return t.length ? Math.round(t.reduce((a, e) => a + (e.duration_sec as number), 0) / 60) : (sessionMin ?? null)
+}
+export const estKcalW = (es: { met: number | null; sec: number | null }[], min: number | null, kg: number | null | undefined) => {
+  if (!min || !kg) return null
+  const m = es.filter(e => e.met != null); if (!m.length) return null
+  const w = m.filter(e => e.sec && e.sec > 0)
+  const met = w.length ? w.reduce((a, e) => a + (e.met as number) * (e.sec as number), 0) / w.reduce((a, e) => a + (e.sec as number), 0)
+    : m.reduce((a, e) => a + (e.met as number), 0) / m.length
+  return Math.round(met * kg * (min / 60))
+}

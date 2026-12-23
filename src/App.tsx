@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
-import { supabase, idToEmail, fmtDate, fmtLabel, addDays, korError, readCache, writeCache, clearCache, estKcal, weightMsg, type PrevW } from './supabase'
+import { supabase, idToEmail, fmtDate, fmtLabel, addDays, korError, readCache, writeCache, clearCache, estKcalW, effMinutes, weightMsg, type PrevW } from './supabase'
 import { MEALS, type Meal, type Nav, type Profile, type View } from './types'
 import Food, { MealCards, MealsTab, emptySum, loadMealSum, type Sum } from './Food'
 import Workout from './Workout'
@@ -210,7 +210,7 @@ function Cheer() {
 
 type WSum = { names: string[]; n: number; min: number | null; kcal: number | null; rest: boolean }
 type Snap = { saved: number | null; last: number | null; prev: PrevW | null; sum: Sum; ws: WSum }
-type SessRow = { duration_min: number | null; workout_entries: { name: string; exercises: { met: number | null } | null }[] }
+type SessRow = { duration_min: number | null; workout_entries: { name: string; duration_sec: number | null; exercises: { met: number | null } | null }[] }
 
 // 체중 입력: 숫자만, 소수점 첫째 자리까지
 const fixWeight = (s: string) => {
@@ -221,7 +221,7 @@ const fixWeight = (s: string) => {
 const optNum = (s: string) => (s.trim() === '' || isNaN(Number(s)) ? null : Number(s))
 
 function Home({ me, date, setDate, go }: { me: Profile; date: string; setDate: (d: string) => void; go: (v: View, m?: Meal) => void }) {
-  const key = `home3:${me.id}:${date}`
+  const key = `home4:${me.id}:${date}`
   const blank: Snap = { saved: null, last: null, prev: null, sum: emptySum(), ws: { names: [], n: 0, min: null, kcal: null, rest: false } }
   const [s, setS] = useState<Snap>(readCache<Snap>(key) ?? blank)
   const [open, setOpen] = useState(false)
@@ -233,14 +233,15 @@ function Home({ me, date, setDate, go }: { me: Profile; date: string; setDate: (
       supabase.from('body_weights').select('date,weight_kg').eq('user_id', me.id).lte('date', date).order('date', { ascending: false }).limit(1).maybeSingle(),
       supabase.from('body_weights').select('date,weight_kg').eq('user_id', me.id).lt('date', date).order('date', { ascending: false }).limit(1).maybeSingle(),
       loadMealSum(me.id, date),
-      supabase.from('workout_sessions').select('duration_min,workout_entries(name,exercises(met))').eq('user_id', me.id).eq('date', date).limit(1).maybeSingle(),
+      supabase.from('workout_sessions').select('duration_min,workout_entries(name,duration_sec,exercises(met))').eq('user_id', me.id).eq('date', date).limit(1).maybeSingle(),
       supabase.from('workout_days').select('status').eq('user_id', me.id).eq('date', date).maybeSingle(),
     ])
     const last = wr.data ? Number(wr.data.weight_kg) : null
     const r = ses.data as unknown as SessRow | null
     const es = r?.workout_entries ?? []
-    const ws: WSum = { names: es.map(e => e.name), n: es.length, min: r?.duration_min ?? null,
-      kcal: estKcal(es.map(e => e.exercises?.met), r?.duration_min, last), rest: day.data?.status === 'rest' }
+    const mins = effMinutes(es, r?.duration_min)
+    const ws: WSum = { names: es.map(e => e.name), n: es.length, min: mins,
+      kcal: estKcalW(es.map(e => ({ met: e.exercises?.met ?? null, sec: e.duration_sec })), mins, last), rest: day.data?.status === 'rest' }
     const prev: PrevW | null = pr.data ? { w: Number(pr.data.weight_kg), date: pr.data.date as string } : null
     const snap: Snap = { saved: wr.data && wr.data.date === date ? last : null, last, prev, sum, ws }
     setS(snap); writeCache(key, snap)
