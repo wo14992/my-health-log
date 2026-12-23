@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
-import { supabase, fmtDate, addDays, fmtLabel } from './supabase'
+import { supabase, fmtDate, addDays, fmtLabel, pageAll } from './supabase'
 import { TopBar } from './ui'
 import type { Profile } from './types'
 
 type Day = { day: string; weight: number | null; diet_n: number | null; diet_kcal: number | null; workout_n: number | null; workout_min: number | null; workout_kcal: number | null; workout_status: string | null }
-type Flags = { weight: boolean; body_comp: boolean; diet_detail: boolean; diet_stats: boolean; workout_detail: boolean; workout_stats: boolean }
-const ALL: Flags = { weight: true, body_comp: true, diet_detail: true, diet_stats: true, workout_detail: true, workout_stats: true }
-const NONE: Flags = { weight: false, body_comp: false, diet_detail: false, diet_stats: false, workout_detail: false, workout_stats: false }
+type Flags = { weight: boolean; body_comp: boolean; diet_detail: boolean; diet_stats: boolean; workout_detail: boolean; workout_stats: boolean; daily_notes: boolean }
+const ALL: Flags = { weight: true, body_comp: true, diet_detail: true, diet_stats: true, workout_detail: true, workout_stats: true, daily_notes: true }
+const NONE: Flags = { weight: false, body_comp: false, diet_detail: false, diet_stats: false, workout_detail: false, workout_stats: false, daily_notes: false }
 const LOCK = '🔒 ! 이 기록은 저만 알고 있을래요!'
 const f1 = (v: number) => Number(v.toFixed(1)).toLocaleString()
 const MEAL_KO: Record<string, string> = { breakfast: '아침', lunch: '점심', dinner: '저녁', snack: '간식' }
@@ -108,14 +108,15 @@ type MealD = { meal_type: string; skipped: boolean; meal_items: { name: string; 
 type SesD = { workout_entries: { name: string }[] }
 
 function DayDetail({ target, date, day, flags, self }: { target: string; date: string; day?: Day; flags: Flags; self: boolean }) {
-  const [meals, setMeals] = useState<MealD[]>([]); const [ses, setSes] = useState<SesD | null>(null)
+  const [meals, setMeals] = useState<MealD[]>([]); const [ses, setSes] = useState<SesD | null>(null); const [note, setNote] = useState<string | null>(null)
   useEffect(() => {
     (async () => {
-      const [m, s] = await Promise.all([
+      const [m, s, n] = await Promise.all([
         supabase.from('meals').select('meal_type,skipped,meal_items(name,servings,kcal_per_serving)').eq('user_id', target).eq('date', date),
         supabase.from('workout_sessions').select('workout_entries(name)').eq('user_id', target).eq('date', date).limit(1).maybeSingle(),
+        supabase.from('daily_notes').select('note').eq('user_id', target).eq('date', date).maybeSingle(),
       ])
-      setMeals((m.data ?? []) as MealD[]); setSes((s.data ?? null) as SesD | null)
+      setMeals((m.data ?? []) as MealD[]); setSes((s.data ?? null) as SesD | null); setNote((n.data?.note as string | undefined) ?? null)
     })()
   }, [target, date])
   const order = ['breakfast', 'lunch', 'dinner', 'snack']
@@ -135,6 +136,7 @@ function DayDetail({ target, date, day, flags, self }: { target: string; date: s
           : visK(flags) ? (day?.workout_status === 'rest' ? '쉬는 날' : day?.workout_n ? `${day.workout_n}종목 (종류는 비공개)` : '기록 없음') : LOCK}</span></div>
       <div className="kv"><span className="k">운동 시간</span><span className="v">
         {visK(flags) ? (day?.workout_min ? <>총 {day.workout_min}분{day.workout_kcal != null && <div className="cap">약 {day.workout_kcal} kcal (추정)</div>}</> : day?.workout_n ? '시간 기록 없음' : day?.workout_status === 'rest' ? '-' : '기록 없음') : LOCK}</span></div>
+      <div className="kv"><span className="k">메모</span><span className="v" style={{ whiteSpace: 'pre-wrap' }}>{flags.daily_notes ? (note ?? '기록 없음') : LOCK}</span></div>
       {self && <div className="kv"><span className="k" /><span className="cap v">소모 칼로리는 추정치예요</span></div>}
     </div>
   )
@@ -165,10 +167,10 @@ function GraphView({ target, flags }: { target: string; flags: Flags }) {
     const [d, c, fr] = await Promise.all([
       supabase.rpc('family_month', { target, d_from: from, d_to: to }),
       supabase.from('body_compositions').select('date,body_fat_pct,muscle_kg').eq('user_id', target).gte('date', from).lte('date', to).order('date'),
-      supabase.from('workout_entries').select('name,workout_sessions!inner(date)').eq('user_id', target).gte('workout_sessions.date', from).lte('workout_sessions.date', to),
+      pageAll<{ name: string }>((a, b) => supabase.from('workout_entries').select('name,workout_sessions!inner(date)').eq('user_id', target).gte('workout_sessions.date', from).lte('workout_sessions.date', to).order('id').range(a, b)),
     ])
     setDays((d.data ?? []) as Day[]); setComps((c.data ?? []) as typeof comps)
-    const m: Record<string, number> = {}; for (const e of (fr.data ?? []) as { name: string }[]) m[e.name] = (m[e.name] ?? 0) + 1
+    const m: Record<string, number> = {}; for (const e of fr) m[e.name] = (m[e.name] ?? 0) + 1
     setFreq(Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, 10))
   }, [target, from, to])
   useEffect(() => { load() }, [load])

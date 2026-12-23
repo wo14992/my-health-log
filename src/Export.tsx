@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { supabase, fmtDate, addDays } from './supabase'
+import { supabase, fmtDate, addDays, pageAll } from './supabase'
 import type { Profile } from './types'
 
 type Day = { day: string; weight: number | null; diet_n: number | null; diet_kcal: number | null; workout_n: number | null; workout_min: number | null; workout_kcal: number | null; workout_status: string | null }
@@ -9,12 +9,6 @@ const MEAL_KO: Record<string, string> = { breakfast: '아침', lunch: '점심', 
 const OPTS: [string, string][] = [['workout', '운동 기록'], ['diet', '식단 기록'], ['comp', '체성분 기록'], ['weight', '몸무게 기록'], ['monthly', '월간 통계'], ['wstats', '운동 통계'], ['dstats', '식단 통계']]
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c] as string))
 const r1 = (v: number) => Math.round(v * 10) / 10
-
-async function pageAll<T>(q: (a: number, b: number) => PromiseLike<{ data: unknown }>): Promise<T[]> {
-  const out: T[] = []
-  for (let i = 0; ; i += 1000) { const { data } = await q(i, i + 999); const r = (data ?? []) as T[]; out.push(...r); if (r.length < 1000) break }
-  return out
-}
 
 async function collect(me: Profile, from: string, to: string) {
   const [w, c, meals, ses, daily, prof] = await Promise.all([

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { supabase, fmtLabel, addDays } from './supabase'
+import { supabase, fmtLabel, addDays, pageAll } from './supabase'
 import { TopBar } from './ui'
 import { useFavs, norm, dupMsg } from './fav'
 import { MEALS, type Meal, type Profile } from './types'
@@ -60,11 +60,11 @@ export default function Food({ me, date, meal, back }: { me: Profile; date: stri
 
   const load = useCallback(async () => {
     const [f, m] = await Promise.all([
-      supabase.from('foods').select('*').eq('hidden', false).order('name'),
+      pageAll<FoodRow>((a, b) => supabase.from('foods').select('*').eq('hidden', false).order('name').order('id').range(a, b)),
       supabase.from('meals').select('id,skipped,meal_items(id,food_id,name,kcal_per_serving,servings)')
         .eq('user_id', me.id).eq('date', date).eq('meal_type', meal).maybeSingle(),
     ])
-    setFoods((f.data ?? []) as FoodRow[])
+    setFoods(f)
     const row = m.data as { skipped: boolean; meal_items: Item[] } | null
     setItems(row ? row.meal_items : []); setSkipped(row ? row.skipped : false)
   }, [me.id, date, meal])
@@ -243,8 +243,8 @@ export function MealsTab({ me, date, go, back }: { me: Profile; date: string; go
   const [foods, setFoods] = useState<FoodRow[]>([])
   const favs = useFavs('food', me.id)
   const load = useCallback(async () => {
-    const [s, f] = await Promise.all([loadMealSum(me.id, date), supabase.from('foods').select('*').eq('hidden', false).order('name')])
-    setSum(s); setFoods((f.data ?? []) as FoodRow[])
+    const [s, f] = await Promise.all([loadMealSum(me.id, date), pageAll<FoodRow>((a, b) => supabase.from('foods').select('*').eq('hidden', false).order('name').order('id').range(a, b))])
+    setSum(s); setFoods(f)
   }, [me.id, date])
   useEffect(() => { load() }, [load])
   const day = Math.round(MEALS.reduce((a, [k]) => a + sum[k].kcal, 0))

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { supabase, fmtLabel, estKcalW, effMinutes } from './supabase'
+import { supabase, fmtLabel, estKcalW, effMinutes, pageAll } from './supabase'
 import { TopBar } from './ui'
 import { useFavs, norm, dupMsg } from './fav'
 import type { Profile } from './types'
@@ -36,13 +36,13 @@ export default function Workout({ me, date, back }: { me: Profile; date: string;
 
   const load = useCallback(async () => {
     const [e, s, w, d] = await Promise.all([
-      supabase.from('exercises').select('*').eq('hidden', false).order('name'),
+      pageAll<Ex>((a, b) => supabase.from('exercises').select('*').eq('hidden', false).order('name').order('id').range(a, b)),
       supabase.from('workout_sessions').select('id,duration_min,workout_entries(id,exercise_id,name,duration_sec,distance_m,workout_sets(set_no,weight_kg,reps),exercises(met,record_type))')
         .eq('user_id', me.id).eq('date', date).limit(1).maybeSingle(),
       supabase.from('body_weights').select('weight_kg').eq('user_id', me.id).lte('date', date).order('date', { ascending: false }).limit(1).maybeSingle(),
       supabase.from('workout_days').select('status').eq('user_id', me.id).eq('date', date).maybeSingle(),
     ])
-    setExs((e.data ?? []) as Ex[])
+    setExs(e)
     const row = s.data as { id: string; duration_min: number | null; workout_entries: EntryRow[] } | null
     setSid(row?.id ?? null); setEntries(row?.workout_entries ?? []); setDur(row?.duration_min ? String(row.duration_min) : '')
     setKg(w.data ? Number(w.data.weight_kg) : null); setRest(d.data?.status === 'rest')

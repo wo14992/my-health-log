@@ -213,7 +213,7 @@ function Cheer() {
 }
 
 type WSum = { names: string[]; n: number; min: number | null; kcal: number | null; rest: boolean }
-type Snap = { saved: number | null; last: number | null; prev: PrevW | null; sum: Sum; ws: WSum }
+type Snap = { saved: number | null; last: number | null; prev: PrevW | null; sum: Sum; ws: WSum; memo: string | null }
 type SessRow = { duration_min: number | null; workout_entries: { name: string; duration_sec: number | null; exercises: { met: number | null } | null }[] }
 
 // 체중 입력: 숫자만, 소수점 첫째 자리까지
@@ -225,20 +225,22 @@ const fixWeight = (s: string) => {
 const optNum = (s: string) => (s.trim() === '' || isNaN(Number(s)) ? null : Number(s))
 
 function Home({ me, date, setDate, go }: { me: Profile; date: string; setDate: (d: string) => void; go: (v: View, m?: Meal) => void }) {
-  const key = `home4:${me.id}:${date}`
-  const blank: Snap = { saved: null, last: null, prev: null, sum: emptySum(), ws: { names: [], n: 0, min: null, kcal: null, rest: false } }
+  const key = `home5:${me.id}:${date}`
+  const blank: Snap = { saved: null, last: null, prev: null, sum: emptySum(), ws: { names: [], n: 0, min: null, kcal: null, rest: false }, memo: null }
   const [s, setS] = useState<Snap>(readCache<Snap>(key) ?? blank)
   const [open, setOpen] = useState(false)
   const [txt, setTxt] = useState(''); const [bf, setBf] = useState(''); const [mm, setMm] = useState('')
   const [msg, setMsg] = useState('')
+  const [memoOpen, setMemoOpen] = useState(false); const [memoTxt, setMemoTxt] = useState(''); const [memoMsg, setMemoMsg] = useState('')
 
   const load = useCallback(async () => {
-    const [wr, pr, sum, ses, day] = await Promise.all([
+    const [wr, pr, sum, ses, day, nt] = await Promise.all([
       supabase.from('body_weights').select('date,weight_kg').eq('user_id', me.id).lte('date', date).order('date', { ascending: false }).limit(1).maybeSingle(),
       supabase.from('body_weights').select('date,weight_kg').eq('user_id', me.id).lt('date', date).order('date', { ascending: false }).limit(1).maybeSingle(),
       loadMealSum(me.id, date),
       supabase.from('workout_sessions').select('duration_min,workout_entries(name,duration_sec,exercises(met))').eq('user_id', me.id).eq('date', date).limit(1).maybeSingle(),
       supabase.from('workout_days').select('status').eq('user_id', me.id).eq('date', date).maybeSingle(),
+      supabase.from('daily_notes').select('note').eq('user_id', me.id).eq('date', date).maybeSingle(),
     ])
     const last = wr.data ? Number(wr.data.weight_kg) : null
     const r = ses.data as unknown as SessRow | null
@@ -247,7 +249,7 @@ function Home({ me, date, setDate, go }: { me: Profile; date: string; setDate: (
     const ws: WSum = { names: es.map(e => e.name), n: es.length, min: mins,
       kcal: estKcalW(es.map(e => ({ met: e.exercises?.met ?? null, sec: e.duration_sec })), mins, last), rest: day.data?.status === 'rest' }
     const prev: PrevW | null = pr.data ? { w: Number(pr.data.weight_kg), date: pr.data.date as string } : null
-    const snap: Snap = { saved: wr.data && wr.data.date === date ? last : null, last, prev, sum, ws }
+    const snap: Snap = { saved: wr.data && wr.data.date === date ? last : null, last, prev, sum, ws, memo: (nt.data?.note as string | undefined) ?? null }
     setS(snap); writeCache(key, snap)
   }, [me.id, date, key])
 
@@ -269,6 +271,14 @@ function Home({ me, date, setDate, go }: { me: Profile; date: string; setDate: (
       if (c.error) { setMsg('체성분을 저장하지 못했어요: ' + c.error.message); return }
     }
     setOpen(false); load()
+  }
+  function openMemo() { setMemoMsg(''); setMemoTxt(s.memo ?? ''); setMemoOpen(true) }
+  async function saveMemo() {
+    const t = memoTxt.trim()
+    const r = t === '' ? await supabase.from('daily_notes').delete().eq('date', date)
+      : await supabase.from('daily_notes').upsert({ date, note: t }, { onConflict: 'user_id,date' })
+    if (r.error) { setMemoMsg('저장하지 못했어요: ' + r.error.message); return }
+    setMemoOpen(false); load()
   }
   const dayKcal = Math.round(MEALS.reduce((a, [k]) => a + s.sum[k].kcal, 0))
   const ws = s.ws
@@ -295,6 +305,19 @@ function Home({ me, date, setDate, go }: { me: Profile; date: string; setDate: (
         </div>
         <div className="mealkcal">{ws.n > 0 ? [ws.min ? ws.min + '분' : '', ws.kcal !== null ? '약 ' + ws.kcal + ' kcal(추정)' : ''].filter(Boolean).join(' · ') : ''}</div>
       </button>
+      <button className="card plain cardbtn" onClick={openMemo} aria-label="메모">
+        <div className="row"><h2>📝 메모</h2><span className="note">{s.memo ? '수정' : '＋ 추가'}</span></div>
+        <div className="note memo-prev">{s.memo ?? '컨디션이나 특이사항을 남겨 보세요'}</div>
+      </button>
+      {memoOpen && (
+        <div className="sheet" role="dialog" aria-label="메모">
+          <div className="row"><button className="back" onClick={() => setMemoOpen(false)}>‹ 이전</button><h2>{fmtLabel(date)} 메모</h2><span style={{ width: 64 }} /></div>
+          <textarea className="ta" autoFocus maxLength={2000} aria-label="메모 내용" placeholder="오늘의 컨디션, 수면, 특이사항 등" value={memoTxt} onChange={e => setMemoTxt(e.target.value)} />
+          <div className="cap">{memoTxt.length}/2000 · 설정에서 ‘메모’ 공개를 켠 경우에만 가족에게 보여요</div>
+          <div className="msg">{memoMsg}</div>
+          <div className="grid2">{s.memo ? <button className="btn out" onClick={() => { setMemoTxt(''); }}>내용 지우기</button> : <span />}<button className="btn dark" onClick={saveMemo}>{memoTxt.trim() === '' && s.memo ? '삭제하고 닫기' : '저장'}</button></div>
+        </div>
+      )}
       {open && (
         <div className="sheet" role="dialog" aria-label="체중 입력">
           <div className="row"><button className="back" onClick={() => setOpen(false)}>‹ 이전</button><h2>체중 입력</h2><span style={{ width: 64 }} /></div>
@@ -356,7 +379,7 @@ function Family({ me, back }: { me: Profile; back: () => void }) {
 
 const FLAGS: [string, string][] = [
   ['weight', '몸무게'], ['body_comp', '체성분'], ['diet_detail', '식단 상세'], ['diet_stats', '식단 통계'],
-  ['workout_detail', '운동 상세'], ['workout_stats', '운동 통계'], ['profile_info', '기본정보'],
+  ['workout_detail', '운동 상세'], ['workout_stats', '운동 통계'], ['profile_info', '기본정보'], ['daily_notes', '메모'],
 ]
 
 function Settings({ me, onChange, back }: { me: Profile; onChange: () => void; back: () => void }) {

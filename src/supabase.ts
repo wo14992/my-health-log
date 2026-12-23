@@ -70,3 +70,10 @@ export const estKcalW = (es: { met: number | null; sec: number | null }[], min: 
     : m.reduce((a, e) => a + (e.met as number), 0) / m.length
   return Math.round(met * kg * (min / 60))
 }
+
+// Supabase는 한 번에 최대 1,000행만 돌려주므로, 많은 기록을 읽을 때는 나눠서 모두 가져옵니다.
+export async function pageAll<T>(q: (from: number, to: number) => PromiseLike<{ data: unknown }>): Promise<T[]> {
+  const out: T[] = []
+  for (let i = 0; ; i += 1000) { const { data } = await q(i, i + 999); const r = (data ?? []) as T[]; out.push(...r); if (r.length < 1000) break }
+  return out
+}
