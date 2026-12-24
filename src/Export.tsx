@@ -5,20 +5,23 @@ import type { Profile } from './types'
 type Day = { day: string; weight: number | null; diet_n: number | null; diet_kcal: number | null; workout_n: number | null; workout_min: number | null; workout_kcal: number | null; workout_status: string | null }
 type MealR = { date: string; meal_type: string; skipped: boolean; meal_items: { name: string; servings: number; kcal_per_serving: number; carb_g: number | null; protein_g: number | null; fat_g: number | null }[] }
 type SesR = { date: string; duration_min: number | null; workout_entries: { name: string; duration_sec: number | null; distance_m: number | null; exercises: { category: string; met: number | null } | null; workout_sets: { set_no: number; weight_kg: number | null; reps: number | null }[] }[] }
-const MEAL_KO: Record<string, string> = { breakfast: '아침', lunch: '점심', dinner: '저녁', snack: '간식' }
+export const MEAL_KO: Record<string, string> = { breakfast: '아침', lunch: '점심', dinner: '저녁', snack: '간식' }
 const OPTS: [string, string][] = [['workout', '운동 기록'], ['diet', '식단 기록'], ['comp', '체성분 기록'], ['weight', '몸무게 기록'], ['monthly', '월간 통계'], ['wstats', '운동 통계'], ['dstats', '식단 통계']]
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c] as string))
-const r1 = (v: number) => Math.round(v * 10) / 10
+export const r1 = (v: number) => Math.round(v * 10) / 10
 
-async function collect(me: Profile, from: string, to: string) {
-  const [w, c, meals, ses, daily, prof] = await Promise.all([
+export async function collect(me: Profile, from: string, to: string) {
+  const [w, c, meals, ses, daily, prof, nts] = await Promise.all([
     supabase.from('body_weights').select('date,weight_kg').eq('user_id', me.id).gte('date', from).lte('date', to).order('date'),
     supabase.from('body_compositions').select('date,body_fat_pct,muscle_kg').eq('user_id', me.id).gte('date', from).lte('date', to).order('date'),
     pageAll<MealR>((a, b) => supabase.from('meals').select('date,meal_type,skipped,meal_items(name,servings,kcal_per_serving,carb_g,protein_g,fat_g)').eq('user_id', me.id).gte('date', from).lte('date', to).order('date').order('id').range(a, b)),
     pageAll<SesR>((a, b) => supabase.from('workout_sessions').select('date,duration_min,workout_entries(name,duration_sec,distance_m,exercises(category,met),workout_sets(set_no,weight_kg,reps))').eq('user_id', me.id).gte('date', from).lte('date', to).order('date').order('id').range(a, b)),
     supabase.rpc('family_month', { target: me.id, d_from: from, d_to: to }),
     supabase.from('profiles').select('joined_at').eq('id', me.id).maybeSingle(),
+    supabase.from('daily_notes').select('date,note').eq('user_id', me.id).gte('date', from).lte('date', to).order('date'),
   ])
+  const notes = (nts.data ?? []) as { date: string; note: string }[]
+  const todayStr = fmtDate(new Date())
   const days = ((daily.data ?? []) as Day[])
   const weights = (w.data ?? []) as { date: string; weight_kg: number }[]
   const comps = (c.data ?? []) as { date: string; body_fat_pct: number | null; muscle_kg: number | null }[]
@@ -39,6 +42,7 @@ async function collect(me: Profile, from: string, to: string) {
   const skippedDates = new Set(meals.filter(m => m.skipped).map(m => m.date))
   const noDiet: string[] = [], noWeight: string[] = [], noWorkout: string[] = []; let rest = 0
   for (const d of days) {
+    if (d.day > todayStr) continue // 아직 오지 않은 날은 ‘누락’으로 세지 않음
     if (!d.diet_n && !skippedDates.has(d.day)) noDiet.push(d.day)
     if (d.weight == null) noWeight.push(d.day)
     if (d.workout_status === 'rest') rest++; else if (!d.workout_n && d.workout_status !== 'done') noWorkout.push(d.day)
@@ -52,11 +56,11 @@ async function collect(me: Profile, from: string, to: string) {
     byMonth: [...months.entries()].sort().map(([month, m]) => ({ month, workoutDays: m.workoutDays, workoutMinutes: m.workoutMin, dietDays: m.dietDays, avgKcal: m.dietDays ? Math.round(m.kcal / m.dietDays) : null, avgWeight: m.weights.length ? r1(m.weights.reduce((a, b) => a + b, 0) / m.weights.length) : null })),
     missing: { dietNotRecordedDays: noDiet.length, weightNotRecordedDays: noWeight.length, workoutNotRecordedDays: noWorkout.length },
   }
-  return { user: me.nickname, joinedAt: (prof.data?.joined_at as string | undefined) ?? null, from, to, weights, comps, meals, ses, days, dmap, summary, noDiet, noWeight, noWorkout }
+  return { user: me.nickname, joinedAt: (prof.data?.joined_at as string | undefined) ?? null, from, to, weights, comps, meals, ses, days, dmap, summary, noDiet, noWeight, noWorkout, notes }
 }
-type Data = Awaited<ReturnType<typeof collect>>
+export type Data = Awaited<ReturnType<typeof collect>>
 
-const NOTES = ['‘입력’은 사용자가 직접 기록한 값, ‘추정’은 계산한 값이에요. 소모 칼로리는 MET × 체중 × 시간으로 계산한 추정치이며 정확한 측정값이 아니에요.',
+export const NOTES = ['‘입력’은 사용자가 직접 기록한 값, ‘추정’은 계산한 값이에요. 소모 칼로리는 MET × 체중 × 시간으로 계산한 추정치이며 정확한 측정값이 아니에요.',
   '기록이 없는 날은 0으로 계산하지 않고 제외했어요. 평균은 ‘기록한 날’ 기준이에요.', '이 파일에는 개인 건강정보가 들어 있어요. 외부 AI에 올릴 때 주의하고 안전하게 보관하세요.']
 
 export function toCsv(d: Data, sel: Record<string, boolean>) {
@@ -71,6 +75,7 @@ export function toCsv(d: Data, sel: Record<string, boolean>) {
     rows.push([s.date, '운동', e.exercises?.category ?? '', e.name, '', '', '', e.duration_sec ? r1(e.duration_sec / 60) : '', e.distance_m ? e.distance_m / 1000 : '', '', '', '입력'])
     e.workout_sets.sort((a, b) => a.set_no - b.set_no).forEach(t => rows.push([s.date, '운동', e.exercises?.category ?? '', e.name, t.set_no, t.weight_kg ?? '', t.reps ?? '', '', '', '', '', '입력']))
   }))
+  if (sel.memo !== false) d.notes.forEach(n => rows.push([n.date, '메모', '', '', '', '', '', '', '', n.note, '', '입력']))
   if (sel.dstats) { d.days.forEach(x => { if (x.diet_n && x.diet_kcal != null) rows.push([x.day, '일별 섭취 칼로리', '', '', '', '', '', '', '', Math.round(Number(x.diet_kcal)), 'kcal', '입력 합산']) }); const k = d.summary.diet; rows.push(['', '식단통계', '기록한 날', '', '', '', '', '', '', k.recordedDays, '일', '']); rows.push(['', '식단통계', '일 평균 섭취(기록한 날 기준)', '', '', '', '', '', '', k.avgKcalOnRecordedDays ?? '', 'kcal', '계산']) }
   if (sel.wstats) { d.days.forEach(x => { if (x.workout_min) rows.push([x.day, '일별 운동', '운동시간', '', '', '', '', x.workout_min, '', '', '분', '입력 합산']); if (x.workout_kcal != null) rows.push([x.day, '일별 운동', '소모 칼로리', '', '', '', '', '', '', x.workout_kcal, 'kcal', '추정']) }); d.summary.byExercise.forEach(e => rows.push(['', '운동통계', '종목별', e.name, e.count, '', '', e.totalMinutes, '', '', '', '계산'])) }
   if (sel.monthly) d.summary.byMonth.forEach(m => rows.push([m.month, '월간통계', '', '', '', '', '', m.workoutMinutes, '', `운동 ${m.workoutDays}일 / 식단 ${m.dietDays}일 / 평균 ${m.avgKcal ?? '-'}kcal / 평균체중 ${m.avgWeight ?? '-'}kg`, '', '계산']))
@@ -80,10 +85,11 @@ export function toCsv(d: Data, sel: Record<string, boolean>) {
 
 export function toJson(d: Data, sel: Record<string, boolean>) {
   return JSON.stringify({
-    meta: { app: 'MY HEALTH LOG', schema: 1, exportedAt: new Date().toISOString(), user: d.user, joinedAt: d.joinedAt, period: { from: d.from, to: d.to }, notes: NOTES },
+    meta: { app: 'MY HEALTH LOG', schema: 2, timezone: '한국 시간(기록한 기기의 날짜 기준)', exportedAt: new Date().toISOString(), user: d.user, joinedAt: d.joinedAt, period: { from: d.from, to: d.to }, notes: NOTES },
     ...(sel.weight && { weights: d.weights }), ...(sel.comp && { bodyComposition: d.comps }),
     ...(sel.diet && { meals: d.meals.map(m => ({ date: m.date, meal: m.meal_type, skipped: m.skipped, items: m.meal_items.map(i => ({ ...i, kcal: Math.round(i.kcal_per_serving * i.servings) })) })) }),
     ...(sel.workout && { workouts: d.ses.map(s => ({ date: s.date, sessionMinutes: s.duration_min, entries: s.workout_entries.map(e => ({ name: e.name, category: e.exercises?.category ?? null, minutes: e.duration_sec ? r1(e.duration_sec / 60) : null, distanceKm: e.distance_m ? e.distance_m / 1000 : null, sets: e.workout_sets })) })) }),
+    ...(sel.memo !== false && { dailyNotes: d.notes }),
     ...(sel.monthly && { monthly: d.summary.byMonth }), ...(sel.wstats && { workoutStats: { ...d.summary.workout, byExercise: d.summary.byExercise, dailyEstimates: d.days.filter(x => x.workout_kcal != null).map(x => ({ date: x.day, minutes: x.workout_min, kcalEstimated: x.workout_kcal })) } }),
     ...(sel.dstats && { dietStats: { ...d.summary.diet, dailyKcal: d.days.filter(x => x.diet_n && x.diet_kcal != null).map(x => ({ date: x.day, kcal: Math.round(Number(x.diet_kcal)) })) } }),
     missingDays: { dietNotRecorded: d.noDiet, weightNotRecorded: d.noWeight, workoutNotRecorded: d.noWorkout },
@@ -138,7 +144,7 @@ export default function Export({ me }: { me: Profile }) {
   }
   return (
     <div className="card plain">
-      <h2>AI 분석용 데이터 내보내기</h2>
+      <h2>개별 형식 내보내기 (PDF·CSV·JSON)</h2>
       <div className="note">내 기록만 내보내요. 파일을 GPT·Gemini 등에 올려 개인 트레이너처럼 분석받을 수 있어요.</div>
       <div className="row"><label className="lab" style={{ flex: 1 }}>시작일<input className="inp" type="date" value={from} max={to} onChange={e => setFrom(e.target.value)} /></label>
         <label className="lab" style={{ flex: 1 }}>종료일<input className="inp" type="date" value={to} max={today} onChange={e => setTo(e.target.value)} /></label></div>

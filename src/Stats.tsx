@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { supabase, fmtDate, addDays, fmtLabel, pageAll } from './supabase'
+import { MEAL_KO } from './Export'
 import { TopBar } from './ui'
-import type { Profile } from './types'
+import type { Meal, Profile } from './types'
 
 type Day = { day: string; weight: number | null; diet_n: number | null; diet_kcal: number | null; workout_n: number | null; workout_min: number | null; workout_kcal: number | null; workout_status: string | null }
 type Flags = { weight: boolean; body_comp: boolean; diet_detail: boolean; diet_stats: boolean; workout_detail: boolean; workout_stats: boolean; daily_notes: boolean }
@@ -9,9 +10,10 @@ const ALL: Flags = { weight: true, body_comp: true, diet_detail: true, diet_stat
 const NONE: Flags = { weight: false, body_comp: false, diet_detail: false, diet_stats: false, workout_detail: false, workout_stats: false, daily_notes: false }
 const LOCK = '🔒 ! 이 기록은 저만 알고 있을래요!'
 const f1 = (v: number) => Number(v.toFixed(1)).toLocaleString()
-const MEAL_KO: Record<string, string> = { breakfast: '아침', lunch: '점심', dinner: '저녁', snack: '간식' }
 
-export default function Stats({ me, back }: { me: Profile; back: () => void }) {
+type Edit = (kind: 'weight' | 'memo' | 'meal' | 'workout', date: string, meal?: Meal) => void
+
+export default function Stats({ me, back, selDate, setSelDate, onEdit }: { me: Profile; back: () => void; selDate: string; setSelDate: (d: string) => void; onEdit: Edit }) {
   const [members, setMembers] = useState<Profile[]>([me])
   const [target, setTarget] = useState(me.id)
   const [flags, setFlags] = useState<Flags>(ALL)
@@ -38,7 +40,7 @@ export default function Stats({ me, back }: { me: Profile; back: () => void }) {
         </div>
       )}
       <div className="seg"><button className={tab === 'cal' ? 'on' : ''} onClick={() => setTab('cal')}>달력</button><button className={tab === 'graph' ? 'on' : ''} onClick={() => setTab('graph')}>그래프</button></div>
-      {tab === 'cal' ? <CalendarView target={target} flags={flags} self={self} /> : <GraphView target={target} flags={flags} />}
+      {tab === 'cal' ? <CalendarView target={target} flags={flags} self={self} sel={selDate} setSel={setSelDate} onEdit={onEdit} /> : <GraphView target={target} flags={flags} />}
     </>
   )
 }
@@ -47,11 +49,10 @@ const visW = (f: Flags) => f.weight
 const visD = (f: Flags) => f.diet_detail || f.diet_stats
 const visK = (f: Flags) => f.workout_detail || f.workout_stats
 
-function CalendarView({ target, flags, self }: { target: string; flags: Flags; self: boolean }) {
+function CalendarView({ target, flags, self, sel, setSel, onEdit }: { target: string; flags: Flags; self: boolean; sel: string; setSel: (d: string) => void; onEdit: Edit }) {
   const t = new Date()
-  const [ym, setYm] = useState({ y: t.getFullYear(), m: t.getMonth() })
+  const [ym, setYm] = useState({ y: Number(sel.slice(0, 4)), m: Number(sel.slice(5, 7)) - 1 })
   const [days, setDays] = useState<Record<string, Day>>({})
-  const [sel, setSel] = useState<string>(fmtDate(t))
   const first = new Date(ym.y, ym.m, 1), last = new Date(ym.y, ym.m + 1, 0)
 
   useEffect(() => {
@@ -99,7 +100,7 @@ function CalendarView({ target, flags, self }: { target: string; flags: Flags; s
           {!visK(flags) && <div className="kv"><span className="k">운동</span><span className="v">{LOCK}</span></div>}
         </div>
       )}
-      <DayDetail key={target + sel} target={target} date={sel} day={days[sel]} flags={flags} self={self} />
+      <DayDetail key={target + sel} target={target} date={sel} day={days[sel]} flags={flags} self={self} onEdit={onEdit} />
     </>
   )
 }
@@ -107,7 +108,7 @@ function CalendarView({ target, flags, self }: { target: string; flags: Flags; s
 type MealD = { meal_type: string; skipped: boolean; meal_items: { name: string; servings: number; kcal_per_serving: number }[] }
 type SesD = { workout_entries: { name: string }[] }
 
-function DayDetail({ target, date, day, flags, self }: { target: string; date: string; day?: Day; flags: Flags; self: boolean }) {
+function DayDetail({ target, date, day, flags, self, onEdit }: { target: string; date: string; day?: Day; flags: Flags; self: boolean; onEdit: Edit }) {
   const [meals, setMeals] = useState<MealD[]>([]); const [ses, setSes] = useState<SesD | null>(null); const [note, setNote] = useState<string | null>(null)
   useEffect(() => {
     (async () => {
@@ -119,24 +120,28 @@ function DayDetail({ target, date, day, flags, self }: { target: string; date: s
       setMeals((m.data ?? []) as MealD[]); setSes((s.data ?? null) as SesD | null); setNote((n.data?.note as string | undefined) ?? null)
     })()
   }, [target, date])
-  const order = ['breakfast', 'lunch', 'dinner', 'snack']
+  const order = ['breakfast', 'lunch', 'dinner', 'snack'] as const
   const dd = flags.diet_detail, wd = flags.workout_detail
 
   return (
     <div className="panel">
-      <div className="phead"><h2>{fmtLabel(date)}</h2></div>
-      <div className="kv"><span className="k">몸무게</span><span className="v">{visW(flags) ? (day?.weight != null ? f1(day.weight) + ' kg' : '기록 없음') : LOCK}</span></div>
-      <div className="kv"><span className="k">식단</span><span className="v">
+      <div className="phead"><h2>{fmtLabel(date)}</h2>{self && <span className="cap">기록·수정할 수 있어요</span>}</div>
+      <div className="kv"><span className="k">몸무게</span><span className="v">{visW(flags) ? (day?.weight != null ? f1(day.weight) + ' kg' : '기록 없음') : LOCK}</span>{self && <button className="editbtn" onClick={() => onEdit('weight', date)}>{day?.weight != null ? '수정' : '기록'}</button>}</div>
+      {self ? order.map(k => {
+        const m = meals.find(x => x.meal_type === k); const names = m?.meal_items.map(i => i.name).join(', ')
+        const kcal = m ? Math.round(m.meal_items.reduce((a, i) => a + i.kcal_per_serving * i.servings, 0)) : 0
+        return <div className="kv" key={k}><span className="k">{MEAL_KO[k]}</span><span className="v">{m?.meal_items.length ? `${names} · ${kcal}kcal` : m?.skipped ? '안 먹었어요' : '기록 없음'}</span><button className="editbtn" onClick={() => onEdit('meal', date, k as Meal)}>{m?.meal_items.length || m?.skipped ? '수정' : '기록'}</button></div>
+      }) : <div className="kv"><span className="k">식단</span><span className="v">
         {dd ? (meals.some(m => m.meal_items.length || m.skipped) ? order.map(k => meals.find(m => m.meal_type === k)).filter(Boolean).map(m => (
           <div key={m!.meal_type}>{MEAL_KO[m!.meal_type]}: {m!.meal_items.length ? m!.meal_items.map(i => i.name).join(', ') + ' · ' + Math.round(m!.meal_items.reduce((a, i) => a + i.kcal_per_serving * i.servings, 0)) + 'kcal' : '안 먹었어요'}</div>
         )) : '기록 없음')
-          : visD(flags) ? (day?.diet_n ? `총 ${Math.round(day.diet_kcal ?? 0)} kcal (상세는 비공개)` : '기록 없음') : LOCK}</span></div>
+          : visD(flags) ? (day?.diet_n ? `총 ${Math.round(day.diet_kcal ?? 0)} kcal (상세는 비공개)` : '기록 없음') : LOCK}</span></div>}
       <div className="kv"><span className="k">운동</span><span className="v">
         {wd ? (ses && ses.workout_entries.length ? ses.workout_entries.map(e => e.name).join(', ') : day?.workout_status === 'rest' ? '쉬는 날' : '기록 없음')
-          : visK(flags) ? (day?.workout_status === 'rest' ? '쉬는 날' : day?.workout_n ? `${day.workout_n}종목 (종류는 비공개)` : '기록 없음') : LOCK}</span></div>
+          : visK(flags) ? (day?.workout_status === 'rest' ? '쉬는 날' : day?.workout_n ? `${day.workout_n}종목 (종류는 비공개)` : '기록 없음') : LOCK}</span>{self && <button className="editbtn" onClick={() => onEdit('workout', date)}>{ses?.workout_entries.length || day?.workout_status ? '수정' : '기록'}</button>}</div>
       <div className="kv"><span className="k">운동 시간</span><span className="v">
         {visK(flags) ? (day?.workout_min ? <>총 {day.workout_min}분{day.workout_kcal != null && <div className="cap">약 {day.workout_kcal} kcal (추정)</div>}</> : day?.workout_n ? '시간 기록 없음' : day?.workout_status === 'rest' ? '-' : '기록 없음') : LOCK}</span></div>
-      <div className="kv"><span className="k">메모</span><span className="v" style={{ whiteSpace: 'pre-wrap' }}>{flags.daily_notes ? (note ?? '기록 없음') : LOCK}</span></div>
+      <div className="kv"><span className="k">메모</span><span className="v" style={{ whiteSpace: 'pre-wrap' }}>{flags.daily_notes ? (note ?? '기록 없음') : LOCK}</span>{self && <button className="editbtn" onClick={() => onEdit('memo', date)}>{note ? '수정' : '추가'}</button>}</div>
       {self && <div className="kv"><span className="k" /><span className="cap v">소모 칼로리는 추정치예요</span></div>}
     </div>
   )

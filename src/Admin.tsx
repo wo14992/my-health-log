@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { supabase, pageAll } from './supabase'
 import type { Profile } from './types'
 import Export from './Export'
+import ExportZip, { AdminMailCard } from './ExportZip'
 
 type Member = { id: string; nickname: string; shared: number }
 const FLAG_KEYS = ['weight', 'body_comp', 'diet_detail', 'diet_stats', 'workout_detail', 'workout_stats', 'profile_info', 'daily_notes']
@@ -71,6 +72,9 @@ export default function Admin({ me }: { me: Profile }) {
         <button className="btn" onClick={invite}>초대코드 만들기 (3일, 1회용)</button>
         {code && <div className="huge">{code}</div>}
       </div>
+      <div className="sect plainsect">통합 내보내기 (ZIP) · AI 분석용</div>
+      <ExportZip me={me} />
+      <AdminMailCard me={me} />
       <Export me={me} />
       <div className="card plain">
         <h2>백업</h2>

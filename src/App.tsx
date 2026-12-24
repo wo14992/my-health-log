@@ -8,6 +8,7 @@ import Stats from './Stats'
 import Admin from './Admin'
 import { TopBar } from './ui'
 import InstallCard from './Install'
+import ExportZip, { AdminMailCard } from './ExportZip'
 import { useNewVersion } from './pwa'
 
 const LOCK = '🔒 ! 이 기록은 저만 알고 있을래요!'
@@ -42,6 +43,8 @@ export default function App() {
   const [ready, setReady] = useState(false)
   const [me, setMe] = useState<Profile | null | undefined>(undefined)
   const [date, setDate] = useState(fmtDate(new Date()))
+  const [statsDate, setStatsDate] = useState(fmtDate(new Date()))
+  const [homeAction, setHomeAction] = useState<'weight' | 'memo' | null>(null)
   // 화면 이동 기록: 이전 버튼과 폰의 뒤로가기가 같은 기록을 따라갑니다
   const stack = useRef<Nav[]>([HOME])
   const [nav, setNav] = useState<Nav>(HOME)
@@ -54,6 +57,11 @@ export default function App() {
     if (view === nav.view && !meal) return
     const n = { view, meal: meal ?? nav.meal }
     stack.current.push(n); window.history.pushState({ hl: 1 }, ''); setNav(n)
+  }
+  // 통계 달력에서 ‘수정’을 누르면 그 날짜로 이동해 해당 기록 화면을 엽니다
+  const editFromStats = (kind: 'weight' | 'memo' | 'meal' | 'workout', d: string, meal?: Meal) => {
+    setDate(d)
+    if (kind === 'meal') go('food', meal); else if (kind === 'workout') go('workout'); else { setHomeAction(kind); go('home') }
   }
   const back = () => { if (stack.current.length > 1) window.history.back(); else setNav(HOME) }
 
@@ -77,17 +85,18 @@ export default function App() {
   else if (!session) phone = <div className="app"><Auth /></div>
   else if (me === null || me === undefined) phone = <div className="app"><Onboarding onDone={loadMe} /></div>
   else {
-    const tab = nav.view === 'food' ? 'meals' : nav.view
+    const tab = nav.view === 'food' ? 'meals' : nav.view === 'export' ? 'settings' : nav.view
     phone = (
       <div className="app">
         <div className="main">
-          {nav.view === 'home' && <Home me={me} date={date} setDate={setDate} go={go} />}
-          {nav.view === 'stats' && <Stats me={me} back={back} />}
+          {nav.view === 'home' && <Home me={me} date={date} setDate={setDate} go={go} action={homeAction} clearAction={() => setHomeAction(null)} />}
+          {nav.view === 'stats' && <Stats me={me} back={back} selDate={statsDate} setSelDate={setStatsDate} onEdit={editFromStats} />}
+          {nav.view === 'export' && <><TopBar title="기록 내보내기" onBack={back} /><ExportZip me={me} /></>}
           {nav.view === 'workout' && <Workout me={me} date={date} back={back} />}
           {nav.view === 'meals' && <MealsTab me={me} date={date} go={m => go('food', m)} back={back} />}
           {nav.view === 'food' && <Food me={me} date={date} meal={nav.meal} back={back} />}
           {nav.view === 'family' && <Family me={me} back={back} />}
-          {nav.view === 'settings' && <Settings me={me} onChange={loadMe} back={back} />}
+          {nav.view === 'settings' && <Settings me={me} onChange={loadMe} back={back} go={go} />}
         </div>
         {newVer && <div className="upd"><span>새 버전이 있어요</span><button onClick={() => location.reload()}>새로고침</button></div>}
         <div className="nav">
@@ -183,7 +192,7 @@ function DateBar({ date, setDate }: { date: string; setDate: (d: string) => void
   return (
     <div className="row">
       <button className="btn sm" aria-label="전날" onClick={() => setDate(addDays(date, -1))}>‹</button>
-      <h2>{fmtLabel(date)} {isToday && <span className="pill">오늘</span>}</h2>
+      <h2>{fmtLabel(date)} {isToday ? <span className="pill">오늘</span> : <button className="pill alt" onClick={() => setDate(fmtDate(new Date()))}>오늘로</button>}</h2>
       <button className="btn sm" aria-label="다음날" onClick={() => setDate(addDays(date, 1))}>›</button>
     </div>
   )
@@ -224,7 +233,8 @@ const fixWeight = (s: string) => {
 }
 const optNum = (s: string) => (s.trim() === '' || isNaN(Number(s)) ? null : Number(s))
 
-function Home({ me, date, setDate, go }: { me: Profile; date: string; setDate: (d: string) => void; go: (v: View, m?: Meal) => void }) {
+function Home({ me, date, setDate, go, action, clearAction }: { me: Profile; date: string; setDate: (d: string) => void; go: (v: View, m?: Meal) => void; action: 'weight' | 'memo' | null; clearAction: () => void }) {
+  const act = useRef(action)
   const key = `home5:${me.id}:${date}`
   const blank: Snap = { saved: null, last: null, prev: null, sum: emptySum(), ws: { names: [], n: 0, min: null, kcal: null, rest: false }, memo: null }
   const [s, setS] = useState<Snap>(readCache<Snap>(key) ?? blank)
@@ -251,13 +261,15 @@ function Home({ me, date, setDate, go }: { me: Profile; date: string; setDate: (
     const prev: PrevW | null = pr.data ? { w: Number(pr.data.weight_kg), date: pr.data.date as string } : null
     const snap: Snap = { saved: wr.data && wr.data.date === date ? last : null, last, prev, sum, ws, memo: (nt.data?.note as string | undefined) ?? null }
     setS(snap); writeCache(key, snap)
-  }, [me.id, date, key])
+    if (act.current === 'weight') { act.current = null; openSheet(snap) } else if (act.current === 'memo') { act.current = null; openMemo(snap) }
+  }, [me.id, date, key]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (action) clearAction() }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { setS(readCache<Snap>(key) ?? blank); load() }, [key]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { load() }, [load])
 
-  async function openSheet() {
-    setMsg(''); setTxt((s.saved ?? s.last)?.toFixed(1) ?? ''); setBf(''); setMm(''); setOpen(true)
+  async function openSheet(sn: Snap = s) {
+    setMsg(''); setTxt((sn.saved ?? sn.last)?.toFixed(1) ?? ''); setBf(''); setMm(''); setOpen(true)
     const { data } = await supabase.from('body_compositions').select('body_fat_pct,muscle_kg').eq('user_id', me.id).eq('date', date).maybeSingle()
     if (data) { setBf(data.body_fat_pct != null ? String(data.body_fat_pct) : ''); setMm(data.muscle_kg != null ? String(data.muscle_kg) : '') }
   }
@@ -272,7 +284,7 @@ function Home({ me, date, setDate, go }: { me: Profile; date: string; setDate: (
     }
     setOpen(false); load()
   }
-  function openMemo() { setMemoMsg(''); setMemoTxt(s.memo ?? ''); setMemoOpen(true) }
+  function openMemo(sn: Snap = s) { setMemoMsg(''); setMemoTxt(sn.memo ?? ''); setMemoOpen(true) }
   async function saveMemo() {
     const t = memoTxt.trim()
     const r = t === '' ? await supabase.from('daily_notes').delete().eq('date', date)
@@ -295,7 +307,7 @@ function Home({ me, date, setDate, go }: { me: Profile; date: string; setDate: (
       <div className="card peach">
         <div className="row"><h2>나의 체중</h2><span className="big">{s.saved ?? '--'} kg</span></div>
         {s.saved !== null && <div className="wmsg">{weightMsg(s.saved, s.prev, date)}</div>}
-        <button className="btn white" onClick={openSheet}>{s.saved === null ? '기록하기' : '수정하기'}</button>
+        <button className="btn white" onClick={() => openSheet()}>{s.saved === null ? '기록하기' : '수정하기'}</button>
       </div>
       <button className="card green cardbtn" onClick={() => go('workout')} aria-label="운동 기록">
         <div className="row"><h2>나의 운동</h2><span className="plus">＋</span></div>
@@ -305,13 +317,13 @@ function Home({ me, date, setDate, go }: { me: Profile; date: string; setDate: (
         </div>
         <div className="mealkcal">{ws.n > 0 ? [ws.min ? ws.min + '분' : '', ws.kcal !== null ? '약 ' + ws.kcal + ' kcal(추정)' : ''].filter(Boolean).join(' · ') : ''}</div>
       </button>
-      <button className="card plain cardbtn" onClick={openMemo} aria-label="메모">
+      <button className="card plain cardbtn" onClick={() => openMemo()} aria-label="메모">
         <div className="row"><h2>📝 메모</h2><span className="note">{s.memo ? '수정' : '＋ 추가'}</span></div>
         <div className="note memo-prev">{s.memo ?? '컨디션이나 특이사항을 남겨 보세요'}</div>
       </button>
       {memoOpen && (
         <div className="sheet" role="dialog" aria-label="메모">
-          <div className="row"><button className="back" onClick={() => setMemoOpen(false)}>‹ 이전</button><h2>{fmtLabel(date)} 메모</h2><span style={{ width: 64 }} /></div>
+          <div className="row"><button className="back" onClick={() => setMemoOpen(false)}>‹ 이전</button><h2>{fmtLabel(date)} 메모</h2><button className="link strong" onClick={saveMemo}>저장</button></div>
           <textarea className="ta" autoFocus maxLength={2000} aria-label="메모 내용" placeholder="오늘의 컨디션, 수면, 특이사항 등" value={memoTxt} onChange={e => setMemoTxt(e.target.value)} />
           <div className="cap">{memoTxt.length}/2000 · 설정에서 ‘메모’ 공개를 켠 경우에만 가족에게 보여요</div>
           <div className="msg">{memoMsg}</div>
@@ -320,7 +332,7 @@ function Home({ me, date, setDate, go }: { me: Profile; date: string; setDate: (
       )}
       {open && (
         <div className="sheet" role="dialog" aria-label="체중 입력">
-          <div className="row"><button className="back" onClick={() => setOpen(false)}>‹ 이전</button><h2>체중 입력</h2><span style={{ width: 64 }} /></div>
+          <div className="row"><button className="back" onClick={() => setOpen(false)}>‹ 이전</button><h2>체중 입력</h2><button className="link strong" onClick={save}>완료</button></div>
           <div className="wrap"><input className="wbig" autoFocus inputMode="decimal" aria-label="체중(kg)" placeholder="00.0" value={txt}
             onChange={e => setTxt(fixWeight(e.target.value))} onKeyDown={e => e.key === 'Enter' && save()} /><span className="kg">kg</span></div>
           <div className="cap center-t">소수점 첫째 자리까지 입력해요 (예: 82.7)</div>
@@ -382,7 +394,7 @@ const FLAGS: [string, string][] = [
   ['workout_detail', '운동 상세'], ['workout_stats', '운동 통계'], ['profile_info', '기본정보'], ['daily_notes', '메모'],
 ]
 
-function Settings({ me, onChange, back }: { me: Profile; onChange: () => void; back: () => void }) {
+function Settings({ me, onChange, back, go }: { me: Profile; onChange: () => void; back: () => void; go: (v: View) => void }) {
   const [flags, setFlags] = useState<Record<string, boolean> | null>(null)
   const [nick, setNick] = useState(me.nickname)
   const [code, setCode] = useState(''); const [msg, setMsg] = useState('')
@@ -409,6 +421,12 @@ function Settings({ me, onChange, back }: { me: Profile; onChange: () => void; b
     <>
       <TopBar title="설정" onBack={back} />
       <InstallCard />
+      <div className="card plain">
+        <h2>기록 내보내기</h2>
+        <div className="note">식단·운동·체중·메모를 ZIP 파일로 만들어 메일로 보내요. PC에서 AI에게 분석을 맡길 때 쓰는 파일이에요.</div>
+        <button className="btn dark" onClick={() => go('export')}>AI 분석용 기록 내보내기</button>
+      </div>
+      <AdminMailCard me={me} />
       <div className="card plain">
         <h2>닉네임</h2>
         <div className="row"><input className="field" aria-label="닉네임" value={nick} onChange={e => setNick(e.target.value)} /><button className="btn sm" onClick={saveNick}>저장</button></div>
