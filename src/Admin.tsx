@@ -40,18 +40,19 @@ export default function Admin({ me }: { me: Profile }) {
         for (const o of orders) q = q.order(o)
         return q.range(a, b)
       })
-      const [w, c, m, ses, wd, notes, favs, foods, exs, share] = await Promise.all([
+      const [w, c, m, ses, wd, notes, favs, foods, exs, share, ai] = await Promise.all([
         own('body_weights'), own('body_compositions'), own('meals', '*, meal_items(*)', ['date', 'id']),
         own('workout_sessions', '*, workout_entries(*, workout_sets(*))', ['date', 'id']), own('workout_days'), own('daily_notes'), own('favorites', '*', ['created_at', 'id']),
         pageAll<Record<string, unknown>>((a, b) => supabase.from('foods').select('*').order('name').order('id').range(a, b)),
         pageAll<Record<string, unknown>>((a, b) => supabase.from('exercises').select('*').order('name').order('id').range(a, b)),
         supabase.from('sharing_settings').select('*').eq('user_id', uid).maybeSingle(),
+        own('ai_analyses', '*', ['analyzed_on', 'id']),
       ])
       const out = {
         app: 'MY HEALTH LOG', backupVersion: 2, exportedAt: new Date().toISOString(), user: me.nickname,
-        counts: { body_weights: w.length, body_compositions: c.length, meals: m.length, workout_sessions: ses.length, workout_days: wd.length, daily_notes: notes.length, favorites: favs.length, foods: foods.length, exercises: exs.length },
+        counts: { body_weights: w.length, body_compositions: c.length, meals: m.length, workout_sessions: ses.length, workout_days: wd.length, daily_notes: notes.length, favorites: favs.length, foods: foods.length, exercises: exs.length, ai_analyses: ai.length },
         body_weights: w, body_compositions: c, meals: m, workout_sessions: ses, workout_days: wd, daily_notes: notes, favorites: favs,
-        sharing_settings: share.data, foods, exercises: exs,
+        sharing_settings: share.data, ai_analyses: ai, foods, exercises: exs,
       }
       const a = document.createElement('a')
       a.href = URL.createObjectURL(new Blob([JSON.stringify(out, null, 2)], { type: 'application/json' }))
@@ -78,7 +79,7 @@ export default function Admin({ me }: { me: Profile }) {
       <Export me={me} />
       <div className="card plain">
         <h2>백업</h2>
-        <div className="note">체중·체성분·식단·운동·메모·즐겨찾기와 가족 음식·운동 목록을 JSON 파일로 저장합니다. 가끔 직접 내려받아 보관하세요.</div>
+        <div className="note">체중·체성분·식단·운동·메모·즐겨찾기·AI 분석 결과와 가족 음식·운동 목록을 JSON 파일로 저장합니다. 가끔 직접 내려받아 보관하세요.</div>
         <button className="btn" onClick={backup}>내 기록 백업 내려받기</button>
       </div>
       <div className="card plain">
@@ -86,7 +87,7 @@ export default function Admin({ me }: { me: Profile }) {
         <a className="btn lnk" href="https://supabase.com/dashboard" target="_blank" rel="noreferrer">Supabase 데이터 보기</a>
         <a className="btn lnk" href="https://vercel.com/dashboard" target="_blank" rel="noreferrer">Vercel 배포 보기</a>
       </div>
-      <div className="note">v0.8</div>
+      <div className="note">v1.0</div>
       <div className="msg" style={{ color: '#2457C5' }}>{msg}</div>
     </div>
   )

@@ -136,3 +136,9 @@ h2{font-size:17px;font-weight:400;margin:0}
 .link.strong{font-size:16px;font-weight:400;min-width:64px;text-align:right}
 .editbtn{border:1px solid #CBD1DC;background:#fff;color:var(--blue);border-radius:16px;min-height:36px;padding:0 12px;font-size:13px;flex-shrink:0;margin-left:6px}
 .toggle input[type=radio]{width:22px;height:22px}
+/* v1.0 AI 분석 */
+.aicard{background:#fff;border:1px solid var(--line);border-radius:16px;padding:12px 14px;text-align:left;display:flex;flex-direction:column;gap:3px;width:100%;color:inherit}
+.badge{font-size:12px;border-radius:12px;padding:2px 10px;background:#E8EAF0;color:var(--gray);flex-shrink:0}.badge.on{background:#DDEBDD;color:#2F4A2E}
+.pre{padding:14px 16px;white-space:pre-wrap;word-break:break-word;line-height:1.65;font-size:14.5px;user-select:text;-webkit-user-select:text}
+.ta.tall{min-height:260px}
+.panelrow{background:#fff;border:1px solid var(--line);border-radius:16px;padding:0 16px}

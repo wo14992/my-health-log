@@ -88,7 +88,6 @@ export const readme = (d: Data, q: string) => `MY HEALTH LOG 기록 내보내기
 
 [주의]
 ${NOTES.map(n => '- ' + n).join('\n')}
-- PDF 보고서는 아직 포함되지 않아요. (다음 업데이트 예정)
 `
 
 export function AdminMailCard({ me }: { me: Profile }) {

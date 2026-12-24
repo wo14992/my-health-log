@@ -9,6 +9,7 @@ import Admin from './Admin'
 import { TopBar } from './ui'
 import InstallCard from './Install'
 import ExportZip, { AdminMailCard } from './ExportZip'
+import AiAnalyses from './AiAnalyses'
 import { useNewVersion } from './pwa'
 
 const LOCK = '🔒 ! 이 기록은 저만 알고 있을래요!'
@@ -85,13 +86,14 @@ export default function App() {
   else if (!session) phone = <div className="app"><Auth /></div>
   else if (me === null || me === undefined) phone = <div className="app"><Onboarding onDone={loadMe} /></div>
   else {
-    const tab = nav.view === 'food' ? 'meals' : nav.view === 'export' ? 'settings' : nav.view
+    const tab = nav.view === 'food' ? 'meals' : nav.view === 'export' || nav.view === 'ai' ? 'settings' : nav.view
     phone = (
       <div className="app">
         <div className="main">
           {nav.view === 'home' && <Home me={me} date={date} setDate={setDate} go={go} action={homeAction} clearAction={() => setHomeAction(null)} />}
           {nav.view === 'stats' && <Stats me={me} back={back} selDate={statsDate} setSelDate={setStatsDate} onEdit={editFromStats} />}
-          {nav.view === 'export' && <><TopBar title="기록 내보내기" onBack={back} /><ExportZip me={me} /></>}
+          {nav.view === 'export' && <><TopBar title="기록 내보내기" onBack={back} /><ExportZip me={me} /><button className="btn out" onClick={() => go('ai')}>AI 분석 결과 저장·보기 ›</button></>}
+          {nav.view === 'ai' && <AiAnalyses me={me} back={back} />}
           {nav.view === 'workout' && <Workout me={me} date={date} back={back} />}
           {nav.view === 'meals' && <MealsTab me={me} date={date} go={m => go('food', m)} back={back} />}
           {nav.view === 'food' && <Food me={me} date={date} meal={nav.meal} back={back} />}
@@ -425,6 +427,11 @@ function Settings({ me, onChange, back, go }: { me: Profile; onChange: () => voi
         <h2>기록 내보내기</h2>
         <div className="note">식단·운동·체중·메모를 ZIP 파일로 만들어 메일로 보내요. PC에서 AI에게 분석을 맡길 때 쓰는 파일이에요.</div>
         <button className="btn dark" onClick={() => go('export')}>AI 분석용 기록 내보내기</button>
+      </div>
+      <div className="card plain">
+        <h2>AI 분석 결과</h2>
+        <div className="note">AI가 알려준 분석 결과를 붙여넣어 저장하고, 날짜별로 다시 볼 수 있어요. 가족에게 공개할지는 결과마다 고를 수 있어요.</div>
+        <button className="btn dark" onClick={() => go('ai')}>AI 분석 결과 보기·저장</button>
       </div>
       <AdminMailCard me={me} />
       <div className="card plain">
