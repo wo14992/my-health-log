@@ -168,7 +168,14 @@ export default function ExportZip({ me }: { me: Profile }) {
           <label className="toggle"><span>내 메일로 보내기 <span className="cap">나중에 PC에서 AI에게 물어볼 때</span></span><input type="radio" name="who" checked={who === 'me'} onChange={() => setWho('me')} /></label>
         </div>
       </div>
-      <div className="note">포함 내용: 식단 · 운동 · 체중·체성분 · 통계 · 메모 · AI 요약 · 프롬프트(질문 포함). 내 기록만 담겨요.</div>
+      <div className="panel">
+        <div className="phead"><h2>실행 전 확인</h2><span className="cap">내 기록만 담겨요</span></div>
+        <div className="kv"><span className="k">기간</span><span className="v">{r.from} ~ {r.to}</span></div>
+        <div className="kv"><span className="k">포함</span><span className="v">식단 · 운동 · 체중·체성분 · 통계 · 메모<br />+ AI 요약 · AI 프롬프트</span></div>
+        <div className="kv"><span className="k">내 질문</span><span className="v">{q.trim() ? '포함' : '없음'}</span></div>
+        <div className="kv"><span className="k">받는 사람</span><span className="v">{who === 'admin' ? (admin || '주소 미설정') : '내 메일 (직접 입력)'}</span></div>
+        <div className="kv"><span className="k">파일</span><span className="v">ZIP 1개 (JSON · CSV · MD · TXT)</span></div>
+      </div>
       <button className="btn dark" disabled={busy} onClick={make}>{busy ? '만드는 중…' : 'ZIP 파일 만들기'}</button>
       {msg && <div className="msg" style={{ color: msg.startsWith('파일을') ? '#2457C5' : undefined }}>{msg}</div>}
 

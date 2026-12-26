@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { supabase, idToEmail, fmtDate, fmtLabel, addDays, korError, readCache, writeCache, clearCache, estKcalW, effMinutes, weightMsg, type PrevW } from './supabase'
 import { MEALS, type Meal, type Nav, type Profile, type View } from './types'
-import Food, { MealCards, MealsTab, emptySum, loadMealSum, type Sum } from './Food'
+import Food, { MealRows, MealsTab, emptySum, loadMealSum, suggestMeal, type Sum } from './Food'
 import Workout from './Workout'
 import Stats from './Stats'
 import Admin from './Admin'
@@ -11,6 +11,7 @@ import InstallCard from './Install'
 import ExportZip, { AdminMailCard } from './ExportZip'
 import AiAnalyses from './AiAnalyses'
 import { useNewVersion } from './pwa'
+import { dirtyCount, clearDirty, saveAllDirty } from './dirty'
 
 const LOCK = '🔒 ! 이 기록은 저만 알고 있을래요!'
 const HOME: Nav = { view: 'home', meal: 'breakfast' }
@@ -38,7 +39,21 @@ export default function App() {
     }
     const key = (e: KeyboardEvent) => { const t = e.target as HTMLElement; if (e.key === 'Enter' && t.tagName === 'INPUT') t.blur() }
     document.addEventListener('click', click); document.addEventListener('keydown', key)
-    return () => { document.removeEventListener('click', click); document.removeEventListener('keydown', key) }
+    // 가상 키보드가 열리면 앱 높이를 ‘보이는 영역’에 맞춰, 저장 버튼·합계 줄이 키보드 위에 보이게 합니다
+    const vv = window.visualViewport
+    const onVv = () => {
+      if (!vv) return
+      document.documentElement.style.setProperty('--vvh', vv.height + 'px')
+      document.documentElement.classList.toggle('kb-open', vv.height < window.innerHeight * 0.78)
+      if (vv.height < window.innerHeight * 0.9) window.scrollTo(0, 0)
+    }
+    const onFocus = (e: FocusEvent) => { const t = e.target as HTMLElement; if (/^(INPUT|TEXTAREA)$/.test(t.tagName)) setTimeout(() => t.scrollIntoView({ block: 'center', behavior: 'smooth' }), 320) }
+    const unload = (e: BeforeUnloadEvent) => { if (dirtyCount() > 0) { e.preventDefault(); e.returnValue = '' } }
+    vv?.addEventListener('resize', onVv); document.addEventListener('focusin', onFocus); window.addEventListener('beforeunload', unload); onVv()
+    return () => {
+      document.removeEventListener('click', click); document.removeEventListener('keydown', key)
+      vv?.removeEventListener('resize', onVv); document.removeEventListener('focusin', onFocus); window.removeEventListener('beforeunload', unload)
+    }
   }, [])
   const [session, setSession] = useState<Session | null>(null)
   const [ready, setReady] = useState(false)
@@ -50,21 +65,32 @@ export default function App() {
   const stack = useRef<Nav[]>([HOME])
   const [nav, setNav] = useState<Nav>(HOME)
 
+  // 저장하지 않은 입력이 있으면 이동 전에 물어봅니다 (화면 이동·하단 메뉴·이전 버튼·폰 뒤로가기 모두)
+  const [leave, setLeave] = useState<{ proceed: () => void } | null>(null)
+  const bypass = useRef(false)
+  const guard = (proceed: () => void) => { if (dirtyCount() > 0) setLeave({ proceed }); else proceed() }
   useEffect(() => {
-    const f = () => { if (stack.current.length > 1) { stack.current.pop(); setNav(stack.current[stack.current.length - 1]) } }
+    const f = () => {
+      if (bypass.current) bypass.current = false
+      else if (dirtyCount() > 0) { window.history.pushState({ hl: 1 }, ''); setLeave({ proceed: () => { bypass.current = true; window.history.back() } }); return }
+      if (stack.current.length > 1) { stack.current.pop(); setNav(stack.current[stack.current.length - 1]) }
+    }
     window.addEventListener('popstate', f); return () => window.removeEventListener('popstate', f)
   }, [])
-  const go = (view: View, meal?: Meal) => {
-    if (view === nav.view && !meal) return
+  const doGo = (view: View, meal?: Meal) => {
     const n = { view, meal: meal ?? nav.meal }
     stack.current.push(n); window.history.pushState({ hl: 1 }, ''); setNav(n)
+  }
+  const go = (view: View, meal?: Meal) => {
+    if (view === nav.view && !meal) return
+    guard(() => doGo(view, meal))
   }
   // 통계 달력에서 ‘수정’을 누르면 그 날짜로 이동해 해당 기록 화면을 엽니다
   const editFromStats = (kind: 'weight' | 'memo' | 'meal' | 'workout', d: string, meal?: Meal) => {
     setDate(d)
     if (kind === 'meal') go('food', meal); else if (kind === 'workout') go('workout'); else { setHomeAction(kind); go('home') }
   }
-  const back = () => { if (stack.current.length > 1) window.history.back(); else setNav(HOME) }
+  const back = () => guard(() => { if (stack.current.length > 1) { bypass.current = true; window.history.back() } else setNav(HOME) })
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => { setSession(data.session); setReady(true) })
@@ -100,6 +126,17 @@ export default function App() {
           {nav.view === 'family' && <Family me={me} back={back} />}
           {nav.view === 'settings' && <Settings me={me} onChange={loadMe} back={back} go={go} />}
         </div>
+        {leave && (
+          <div className="overlay" role="dialog" aria-label="저장하지 않은 입력">
+            <div className="modal">
+              <h2>저장하지 않은 입력이 있어요</h2>
+              <div className="note">그냥 나가면 입력한 내용이 사라져요.</div>
+              <button className="btn dark" onClick={async () => { try { await saveAllDirty() } catch { /* 실패하면 이동하지 않음 */ return } const p = leave.proceed; setLeave(null); p() }}>저장하고 이동</button>
+              <button className="btn out" onClick={() => { clearDirty(); const p = leave.proceed; setLeave(null); p() }}>저장하지 않고 이동</button>
+              <button className="link" onClick={() => setLeave(null)}>계속 입력하기</button>
+            </div>
+          </div>
+        )}
         {newVer && <div className="upd"><span>새 버전이 있어요</span><button onClick={() => location.reload()}>새로고침</button></div>}
         <div className="nav">
           {([['home', '홈'], ['workout', '운동'], ['meals', '식단'], ['stats', '통계'], ['family', '가족'], ['settings', '설정']] as [View, string][]).map(([t, n]) => (
@@ -223,9 +260,10 @@ function Cheer() {
   )
 }
 
-type WSum = { names: string[]; n: number; min: number | null; kcal: number | null; rest: boolean }
+type WEntry = { name: string; min: number | null; sets: { weight_kg: number | null; reps: number | null }[] }
+type WSum = { names: string[]; n: number; min: number | null; kcal: number | null; rest: boolean; entries: WEntry[] }
 type Snap = { saved: number | null; last: number | null; prev: PrevW | null; sum: Sum; ws: WSum; memo: string | null }
-type SessRow = { duration_min: number | null; workout_entries: { name: string; duration_sec: number | null; exercises: { met: number | null } | null }[] }
+type SessRow = { duration_min: number | null; workout_entries: { name: string; duration_sec: number | null; exercises: { met: number | null } | null; workout_sets: { set_no: number; weight_kg: number | null; reps: number | null }[] }[] }
 
 // 체중 입력: 숫자만, 소수점 첫째 자리까지
 const fixWeight = (s: string) => {
@@ -237,20 +275,21 @@ const optNum = (s: string) => (s.trim() === '' || isNaN(Number(s)) ? null : Numb
 
 function Home({ me, date, setDate, go, action, clearAction }: { me: Profile; date: string; setDate: (d: string) => void; go: (v: View, m?: Meal) => void; action: 'weight' | 'memo' | null; clearAction: () => void }) {
   const act = useRef(action)
-  const key = `home5:${me.id}:${date}`
-  const blank: Snap = { saved: null, last: null, prev: null, sum: emptySum(), ws: { names: [], n: 0, min: null, kcal: null, rest: false }, memo: null }
+  const key = `home6:${me.id}:${date}`
+  const blank: Snap = { saved: null, last: null, prev: null, sum: emptySum(), ws: { names: [], n: 0, min: null, kcal: null, rest: false, entries: [] }, memo: null }
   const [s, setS] = useState<Snap>(readCache<Snap>(key) ?? blank)
   const [open, setOpen] = useState(false)
   const [txt, setTxt] = useState(''); const [bf, setBf] = useState(''); const [mm, setMm] = useState('')
   const [msg, setMsg] = useState('')
   const [memoOpen, setMemoOpen] = useState(false); const [memoTxt, setMemoTxt] = useState(''); const [memoMsg, setMemoMsg] = useState('')
+  const [wOpen, setWOpen] = useState(false)
 
   const load = useCallback(async () => {
     const [wr, pr, sum, ses, day, nt] = await Promise.all([
       supabase.from('body_weights').select('date,weight_kg').eq('user_id', me.id).lte('date', date).order('date', { ascending: false }).limit(1).maybeSingle(),
       supabase.from('body_weights').select('date,weight_kg').eq('user_id', me.id).lt('date', date).order('date', { ascending: false }).limit(1).maybeSingle(),
       loadMealSum(me.id, date),
-      supabase.from('workout_sessions').select('duration_min,workout_entries(name,duration_sec,exercises(met))').eq('user_id', me.id).eq('date', date).limit(1).maybeSingle(),
+      supabase.from('workout_sessions').select('duration_min,workout_entries(name,duration_sec,exercises(met),workout_sets(set_no,weight_kg,reps))').eq('user_id', me.id).eq('date', date).limit(1).maybeSingle(),
       supabase.from('workout_days').select('status').eq('user_id', me.id).eq('date', date).maybeSingle(),
       supabase.from('daily_notes').select('note').eq('user_id', me.id).eq('date', date).maybeSingle(),
     ])
@@ -259,7 +298,8 @@ function Home({ me, date, setDate, go, action, clearAction }: { me: Profile; dat
     const es = r?.workout_entries ?? []
     const mins = effMinutes(es, r?.duration_min)
     const ws: WSum = { names: es.map(e => e.name), n: es.length, min: mins,
-      kcal: estKcalW(es.map(e => ({ met: e.exercises?.met ?? null, sec: e.duration_sec })), mins, last), rest: day.data?.status === 'rest' }
+      kcal: estKcalW(es.map(e => ({ met: e.exercises?.met ?? null, sec: e.duration_sec })), mins, last), rest: day.data?.status === 'rest',
+      entries: es.map(e => ({ name: e.name, min: e.duration_sec ? Math.round(e.duration_sec / 60) : null, sets: [...e.workout_sets].sort((a, b) => a.set_no - b.set_no).map(t => ({ weight_kg: t.weight_kg, reps: t.reps })) })) }
     const prev: PrevW | null = pr.data ? { w: Number(pr.data.weight_kg), date: pr.data.date as string } : null
     const snap: Snap = { saved: wr.data && wr.data.date === date ? last : null, last, prev, sum, ws, memo: (nt.data?.note as string | undefined) ?? null }
     setS(snap); writeCache(key, snap)
@@ -296,33 +336,63 @@ function Home({ me, date, setDate, go, action, clearAction }: { me: Profile; dat
   }
   const dayKcal = Math.round(MEALS.reduce((a, [k]) => a + s.sum[k].kcal, 0))
   const ws = s.ws
+  const isToday = date === fmtDate(new Date())
+  const sug = suggestMeal(isToday, new Date().getHours(), s.sum)
+  const sugName = MEALS.find(m => m[0] === sug)![1]
+  const dash = (v: string | number | null) => (v === null || v === '' ? '–' : v)
 
   return (
     <>
       <div className="row"><b>MY HEALTH LOG</b><span className="cap">{me.nickname}</span></div>
       <DateBar date={date} setDate={setDate} />
-      <Cheer />
-      <div className="card navy">
-        <div className="row"><h2>먹었어요</h2><span className="t">{dayKcal.toLocaleString()} kcal</span></div>
-        <MealCards sum={s.sum} go={m => go('food', m)} />
+
+      <div className="sumbar" aria-label="오늘 기록 요약">
+        <div><span className="cap">섭취</span><b>{dayKcal > 0 ? dayKcal.toLocaleString() : '–'}</b><small>kcal</small></div>
+        <div><span className="cap">운동</span><b>{dash(ws.min)}</b><small>분</small></div>
+        <div><span className="cap">체중</span><b>{dash(s.saved)}</b><small>kg</small></div>
+        <div><span className="cap">메모</span><b>{s.memo ? '✓' : '–'}</b></div>
       </div>
-      <div className="card peach">
-        <div className="row"><h2>나의 체중</h2><span className="big">{s.saved ?? '--'} kg</span></div>
-        {s.saved !== null && <div className="wmsg">{weightMsg(s.saved, s.prev, date)}</div>}
-        <button className="btn white" onClick={() => openSheet()}>{s.saved === null ? '기록하기' : '수정하기'}</button>
+      <div className="quick">
+        <button className="btn dark" onClick={() => go('food', sug)}>＋ {sugName} 기록</button>
+        <button className="btn dark alt" onClick={() => go('workout')}>＋ 운동 기록</button>
       </div>
-      <button className="card green cardbtn" onClick={() => go('workout')} aria-label="운동 기록">
-        <div className="row"><h2>나의 운동</h2><span className="plus">＋</span></div>
-        <div className="mealnames">
-          {ws.n > 0 ? <>{ws.names.slice(0, 3).map((x, i) => <div key={i}>{x}</div>)}{ws.n > 3 && <div className="more">외 {ws.n - 3}개</div>}</>
-            : <div className="more">{ws.rest ? '오늘은 쉬었어요 ✓' : '기록 전'}</div>}
+
+      <div className="hpanel meal">
+        <div className="phead"><h2>🍽 식단</h2><span className="t">{dayKcal.toLocaleString()} kcal</span></div>
+        <MealRows sum={s.sum} go={m => go('food', m)} />
+      </div>
+
+      <div className="hpanel work">
+        <div className="phead"><h2>🏋️ 운동</h2><span className="cap">{ws.min ? `${ws.min}분` : ''}{ws.kcal !== null ? ` · 약 ${ws.kcal} kcal(추정)` : ''}</span></div>
+        {ws.n === 0 ? (
+          <button className="mhead solo" onClick={() => go('workout')}>
+            <span className="msum">{ws.rest ? '오늘은 쉬었어요 ✓' : <span className="addhint">＋ 운동 기록 추가</span>}</span></button>
+        ) : (
+          <>
+            <button className="mhead solo" onClick={() => setWOpen(!wOpen)} aria-expanded={wOpen}>
+              <span className="msum" style={{ color: 'inherit', fontSize: 14 }}>{ws.entries.map(e => `${e.name}${e.sets.length ? ` ${e.sets.length}세트` : ''}${e.min ? ` ${e.min}분` : ''}`).join(' · ')}</span><span className="exp2">{wOpen ? '▴' : '▾'}</span></button>
+            {wOpen && <div className="mdet" style={{ paddingLeft: 16 }}>{ws.entries.map((e, i) => (
+              <div key={i}><b>{e.name}</b>{e.min ? <span className="cap"> · {e.min}분</span> : null}
+                {e.sets.length > 0 && <div className="cap">{e.sets.map((t, j) => `${j + 1}세트 ${t.weight_kg != null ? t.weight_kg + 'kg×' : ''}${t.reps ?? '-'}회`).join(' / ')}</div>}</div>))}
+              <button className="link" onClick={() => go('workout')}>운동 기록 수정하기 ›</button></div>}
+          </>
+        )}
+      </div>
+
+      <div className="hpanel wt">
+        <div className="row hrow">
+          <div><span className="cap">⚖️ 체중</span> <b className="t">{s.saved !== null ? `${s.saved} kg` : '기록 전'}</b></div>
+          <button className="editbtn" onClick={() => openSheet()}>{s.saved === null ? '기록' : '수정'}</button>
         </div>
-        <div className="mealkcal">{ws.n > 0 ? [ws.min ? ws.min + '분' : '', ws.kcal !== null ? '약 ' + ws.kcal + ' kcal(추정)' : ''].filter(Boolean).join(' · ') : ''}</div>
-      </button>
-      <button className="card plain cardbtn" onClick={() => openMemo()} aria-label="메모">
-        <div className="row"><h2>📝 메모</h2><span className="note">{s.memo ? '수정' : '＋ 추가'}</span></div>
-        <div className="note memo-prev">{s.memo ?? '컨디션이나 특이사항을 남겨 보세요'}</div>
-      </button>
+        {s.saved !== null && <div className="cap hmsg">{weightMsg(s.saved, s.prev, date)}</div>}
+      </div>
+      <div className="hpanel memo">
+        <div className="row hrow">
+          <div className="grow"><span className="cap">📝 메모</span> <span className="note memo-prev1">{s.memo ?? '컨디션이나 특이사항을 남겨 보세요'}</span></div>
+          <button className="editbtn" onClick={() => openMemo()}>{s.memo ? '수정' : '추가'}</button>
+        </div>
+      </div>
+      <Cheer />
       {memoOpen && (
         <div className="sheet" role="dialog" aria-label="메모">
           <div className="row"><button className="back" onClick={() => setMemoOpen(false)}>‹ 이전</button><h2>{fmtLabel(date)} 메모</h2><button className="link strong" onClick={saveMemo}>저장</button></div>

@@ -1,20 +1,21 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { supabase, fmtLabel, addDays, pageAll } from './supabase'
-import { TopBar } from './ui'
+import { TopBar, DateBanner } from './ui'
 import { useFavs, norm, dupMsg } from './fav'
 import { MEALS, type Meal, type Profile } from './types'
 
-export type Sum = Record<Meal, { names: string[]; n: number; kcal: number; skipped: boolean }>
+export type SumItem = { name: string; servings: number; kcal: number }
+export type Sum = Record<Meal, { names: string[]; items: SumItem[]; n: number; kcal: number; skipped: boolean }>
 export const emptySum = (): Sum => ({
-  breakfast: { names: [], n: 0, kcal: 0, skipped: false }, lunch: { names: [], n: 0, kcal: 0, skipped: false },
-  dinner: { names: [], n: 0, kcal: 0, skipped: false }, snack: { names: [], n: 0, kcal: 0, skipped: false },
+  breakfast: { names: [], items: [], n: 0, kcal: 0, skipped: false }, lunch: { names: [], items: [], n: 0, kcal: 0, skipped: false },
+  dinner: { names: [], items: [], n: 0, kcal: 0, skipped: false }, snack: { names: [], items: [], n: 0, kcal: 0, skipped: false },
 })
 type MealRow = { meal_type: Meal; skipped: boolean; meal_items: { name: string; kcal_per_serving: number; servings: number }[] }
 export async function loadMealSum(userId: string, date: string): Promise<Sum> {
   const { data } = await supabase.from('meals').select('meal_type,skipped,meal_items(name,kcal_per_serving,servings)').eq('user_id', userId).eq('date', date)
   const s = emptySum()
   for (const r of (data ?? []) as MealRow[]) {
-    s[r.meal_type] = { names: r.meal_items.map(i => i.name), n: r.meal_items.length, skipped: r.skipped,
+    s[r.meal_type] = { names: r.meal_items.map(i => i.name), items: r.meal_items.map(i => ({ name: i.name, servings: Number(i.servings), kcal: Math.round(Number(i.kcal_per_serving) * Number(i.servings)) })), n: r.meal_items.length, skipped: r.skipped,
       kcal: r.meal_items.reduce((a, i) => a + Number(i.kcal_per_serving) * Number(i.servings), 0) }
   }
   return s
@@ -41,6 +42,44 @@ export function MealCards({ sum, go }: { sum: Sum; go: (m: Meal) => void }) {
   )
 }
 
+// 지금 시간대에 맞는 끼니를 추천 (오늘이 아니면 비어 있는 첫 끼니)
+export function suggestMeal(isToday: boolean, hour: number, sum: Sum): Meal {
+  const order: Meal[] = ['breakfast', 'lunch', 'dinner', 'snack']
+  const empty = order.filter(k => sum[k].n === 0 && !sum[k].skipped)
+  if (isToday) { const by: Meal = hour < 10 ? 'breakfast' : hour < 15 ? 'lunch' : hour < 17 ? 'snack' : 'dinner'; if (empty.includes(by)) return by }
+  return empty[0] ?? 'breakfast'
+}
+
+// 홈 화면 끼니 행: 이름·요약·칼로리를 한 줄로 보여주고, 펼치면 음식 상세. 기록이 없으면 작은 추가 행
+export function MealRows({ sum, go }: { sum: Sum; go: (m: Meal) => void }) {
+  const [open, setOpen] = useState<Record<string, boolean>>({})
+  return (
+    <div>
+      {MEALS.map(([k, n, icon]) => {
+        const s = sum[k]
+        if (s.n === 0) return (
+          <div className="mrow empty" key={k}>
+            <button className="mhead" onClick={() => go(k)} aria-label={n + ' 기록 추가'}><span className="mi">{icon}</span><span className="mn">{n}</span>
+              <span className="msum">{s.skipped ? '안 먹었어요 ✓' : <span className="addhint">＋ 기록 추가</span>}</span></button>
+          </div>
+        )
+        const o = !!open[k]
+        return (
+          <div className="mrow" key={k}>
+            <div className="mline">
+              <button className="mhead" onClick={() => go(k)} aria-label={n + ' 수정'}><span className="mi">{icon}</span><span className="mn">{n}</span>
+                <span className="msum">{s.names.slice(0, 2).join(', ')}{s.n > 2 ? ` 외 ${s.n - 2}개` : ''}</span><span className="mk">{Math.round(s.kcal).toLocaleString()}<small> kcal</small></span></button>
+              <button className="exp" aria-expanded={o} aria-label={o ? n + ' 접기' : n + ' 펼치기'} onClick={() => setOpen({ ...open, [k]: !o })}>{o ? '▴' : '▾'}</button>
+            </div>
+            {o && <div className="mdet">{s.items.map((i, x) => <div className="row" key={x}><span>{i.name} <span className="cap">×{i.servings}</span></span><span className="cap">{i.kcal} kcal</span></div>)}
+              <button className="link" onClick={() => go(k)}>이 끼니 수정하기 ›</button></div>}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 export type FoodRow = { id: string; name: string; serving_label: string; kcal: number; carb_g: number | null; protein_g: number | null; fat_g: number | null; sugar_g: number | null; sodium_mg: number | null; memo: string | null; family_fav: boolean }
 type Draft = Omit<FoodRow, 'id' | 'family_fav'> & { id: string | null }
 type Item = { id: string; food_id: string | null; name: string; kcal_per_serving: number; servings: number }
@@ -56,14 +95,22 @@ export default function Food({ me, date, meal, back }: { me: Profile; date: stri
   const [q, setQ] = useState('')
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
+  const [status, setStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
+  const lastOp = useRef<null | (() => Promise<unknown>)>(null)
+  const topRef = useRef<HTMLDivElement>(null); const pickedRef = useRef<HTMLDivElement>(null)
+  const [recent, setRecent] = useState<string[]>([])
   const favs = useFavs('food', me.id)
 
   const load = useCallback(async () => {
-    const [f, m] = await Promise.all([
+    const [f, m, rc] = await Promise.all([
       pageAll<FoodRow>((a, b) => supabase.from('foods').select('*').eq('hidden', false).order('name').order('id').range(a, b)),
       supabase.from('meals').select('id,skipped,meal_items(id,food_id,name,kcal_per_serving,servings)')
         .eq('user_id', me.id).eq('date', date).eq('meal_type', meal).maybeSingle(),
+      supabase.from('meals').select('date,meal_items(food_id)').eq('user_id', me.id).gte('date', addDays(date, -45)).order('date', { ascending: false }).limit(80),
     ])
+    const ids: string[] = []
+    for (const r of (rc.data ?? []) as { meal_items: { food_id: string | null }[] }[]) for (const i of r.meal_items) if (i.food_id && !ids.includes(i.food_id)) ids.push(i.food_id)
+    setRecent(ids.slice(0, 8))
     setFoods(f)
     const row = m.data as { skipped: boolean; meal_items: Item[] } | null
     setItems(row ? row.meal_items : []); setSkipped(row ? row.skipped : false)
@@ -75,11 +122,13 @@ export default function Food({ me, date, meal, back }: { me: Profile; date: stri
     if (error) throw error
     return data.id as string
   }
+  // 저장 중 → 저장됨/저장 실패(다시 시도) 상태를 보여줍니다
   async function wrap(fn: () => Promise<unknown>) {
-    setBusy(true); setMsg('')
-    try { await fn() } catch (e) { setMsg('저장하지 못했어요: ' + dupMsg((e as Error).message)) }
+    setBusy(true); setMsg(''); setStatus('saving'); lastOp.current = fn
+    try { await fn(); setStatus('saved') } catch (e) { setMsg('저장하지 못했어요: ' + dupMsg((e as Error).message)); setStatus('error') }
     await load(); setBusy(false)
   }
+  const retry = () => { if (lastOp.current) wrap(lastOp.current) }
   const addFood = (f: Draft | FoodRow) => wrap(async () => {
     const same = f.id ? items.find(i => i.food_id === f.id) : undefined
     if (same) { const r = await supabase.from('meal_items').update({ servings: same.servings + 1 }).eq('id', same.id); if (r.error) throw r.error; return }
@@ -126,9 +175,10 @@ export default function Food({ me, date, meal, back }: { me: Profile; date: stri
 
   return (
     <>
-      <TopBar title={`${label} 기록`} onBack={back} right={<span className="cap">{fmtLabel(date)}</span>} />
+      <TopBar title={`${label} 기록`} onBack={back} />
+      <DateBanner date={date} />
 
-      <div className="searchbox">
+      <div className="searchbox" ref={topRef}>
         <span className="sico" aria-hidden>🔍</span>
         <input aria-label="음식 검색" placeholder="어떤 음식을 드셨나요?" value={q} onChange={e => setQ(e.target.value)} />
         {q && <button className="clear" aria-label="지우기" onClick={() => setQ('')}>✕</button>}
@@ -148,19 +198,27 @@ export default function Food({ me, date, meal, back }: { me: Profile; date: stri
         </div>
       )}
 
-      <details className="favs">
-        <summary>★ 즐겨찾기 <span className="cap">내 {mine.length} · 가족 {fam.length}</span></summary>
-        <div className="panel">
-          <div className="sect">내 즐겨찾기</div>
-          {mine.length === 0 && <div className="prow cap">검색 결과의 ☆를 누르면 여기에 모여요</div>}
-          {mine.map(f => favRow(f, 'm'))}
-          <div className="sect">가족 즐겨찾기</div>
-          {fam.length === 0 && <div className="prow cap">음식 수정(✎)에서 ‘가족 즐겨찾기’를 켜면 모두 볼 수 있어요</div>}
-          {fam.map(f => favRow(f, 'f'))}
-        </div>
-      </details>
+      {!key && (
+        <>
+          <div className="panel">
+            <div className="sect">최근 먹은 음식</div>
+            {recent.map(id => foods.find(f => f.id === id)).filter((f): f is FoodRow => !!f).slice(0, 6).map(f => favRow(f, 'r'))}
+            {recent.length === 0 && <div className="prow cap">최근 기록한 음식이 여기에 나와요</div>}
+            <div className="sect">내 즐겨찾기</div>
+            {mine.length === 0 && <div className="prow cap">검색 결과의 ☆를 누르면 여기에 모여요</div>}
+            {mine.map(f => favRow(f, 'm'))}
+          </div>
+          <details className="favs">
+            <summary>👪 가족 즐겨찾기 <span className="cap">{fam.length}개</span></summary>
+            <div className="panel">
+              {fam.length === 0 && <div className="prow cap">음식 수정(✎)에서 ‘가족 즐겨찾기’를 켜면 모두 볼 수 있어요</div>}
+              {fam.map(f => favRow(f, 'f'))}
+            </div>
+          </details>
+        </>
+      )}
 
-      <div className="sect plainsect">담은 음식 · {items.length}개</div>
+      <div className="sect plainsect" ref={pickedRef}>담은 음식 · {items.length}개{items.length > 3 && <button className="link" onClick={() => topRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>음식 더 고르기 ↑</button>}</div>
       {items.length === 0 && <div className="empty">{skipped ? '‘안 먹었어요’로 기록되어 있어요' : '위 검색창에서 음식을 찾아 담아보세요'}</div>}
       {items.map(it => (
         <div className="fcard" key={it.id}>
@@ -177,7 +235,13 @@ export default function Food({ me, date, meal, back }: { me: Profile; date: stri
       </div>
       {msg && <div className="msg">{msg}</div>}
 
-      <div className="totalbar"><span className="note">{label} 합계</span><span className="kcalbig">{Math.round(total).toLocaleString()} <span>kcal</span></span></div>
+      <div className="totalbar col">
+        <div className="row"><span className="note">{label} · {items.length}개 담음</span><span className="kcalbig">{Math.round(total).toLocaleString()} <span>kcal</span></span></div>
+        <div className="row">
+          <span className={'sst ' + status} role="status">{status === 'saving' ? '저장 중…' : status === 'saved' ? '✓ 저장됨' : status === 'error' ? <>저장 실패 <button className="link" onClick={retry}>다시 시도</button></> : '바꾸면 자동으로 저장돼요'}</span>
+          {items.length > 0 && <button className="link" onClick={() => pickedRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>담은 음식 보기 ↓</button>}
+        </div>
+      </div>
     </>
   )
 }
@@ -254,7 +318,8 @@ export function MealsTab({ me, date, go, back }: { me: Profile; date: string; go
   )
   return (
     <>
-      <TopBar title="식단" onBack={back} right={<span className="cap">{fmtLabel(date)}</span>} />
+      <TopBar title="식단" onBack={back} />
+      <DateBanner date={date} />
       <div className="card navy">
         <div className="row"><h2>먹었어요</h2><span className="t">{day.toLocaleString()} kcal</span></div>
         <MealCards sum={sum} go={go} />

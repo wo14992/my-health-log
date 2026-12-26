@@ -126,11 +126,11 @@ function DayDetail({ target, date, day, flags, self, onEdit }: { target: string;
   return (
     <div className="panel">
       <div className="phead"><h2>{fmtLabel(date)}</h2>{self && <span className="cap">기록·수정할 수 있어요</span>}</div>
-      <div className="kv"><span className="k">몸무게</span><span className="v">{visW(flags) ? (day?.weight != null ? f1(day.weight) + ' kg' : '기록 없음') : LOCK}</span>{self && <button className="editbtn" onClick={() => onEdit('weight', date)}>{day?.weight != null ? '수정' : '기록'}</button>}</div>
+      <div className="kv"><span className="k">몸무게</span><span className="v">{visW(flags) ? (day?.weight != null ? f1(day.weight) + ' kg' : '기록 없음') : LOCK}</span>{self && <button className={'editbtn' + ((day?.weight != null) ? '' : ' primary')} onClick={() => onEdit('weight', date)}>{(day?.weight != null) ? '수정' : '기록'}</button>}</div>
       {self ? order.map(k => {
         const m = meals.find(x => x.meal_type === k); const names = m?.meal_items.map(i => i.name).join(', ')
         const kcal = m ? Math.round(m.meal_items.reduce((a, i) => a + i.kcal_per_serving * i.servings, 0)) : 0
-        return <div className="kv" key={k}><span className="k">{MEAL_KO[k]}</span><span className="v">{m?.meal_items.length ? `${names} · ${kcal}kcal` : m?.skipped ? '안 먹었어요' : '기록 없음'}</span><button className="editbtn" onClick={() => onEdit('meal', date, k as Meal)}>{m?.meal_items.length || m?.skipped ? '수정' : '기록'}</button></div>
+        return <div className="kv" key={k}><span className="k">{MEAL_KO[k]}</span><span className="v">{m?.meal_items.length ? `${names} · ${kcal}kcal` : m?.skipped ? '안 먹었어요' : '기록 없음'}</span><button className={'editbtn' + ((m?.meal_items.length || m?.skipped) ? '' : ' primary')} onClick={() => onEdit('meal', date, k as Meal)}>{(m?.meal_items.length || m?.skipped) ? '수정' : '기록'}</button></div>
       }) : <div className="kv"><span className="k">식단</span><span className="v">
         {dd ? (meals.some(m => m.meal_items.length || m.skipped) ? order.map(k => meals.find(m => m.meal_type === k)).filter(Boolean).map(m => (
           <div key={m!.meal_type}>{MEAL_KO[m!.meal_type]}: {m!.meal_items.length ? m!.meal_items.map(i => i.name).join(', ') + ' · ' + Math.round(m!.meal_items.reduce((a, i) => a + i.kcal_per_serving * i.servings, 0)) + 'kcal' : '안 먹었어요'}</div>
@@ -138,10 +138,10 @@ function DayDetail({ target, date, day, flags, self, onEdit }: { target: string;
           : visD(flags) ? (day?.diet_n ? `총 ${Math.round(day.diet_kcal ?? 0)} kcal (상세는 비공개)` : '기록 없음') : LOCK}</span></div>}
       <div className="kv"><span className="k">운동</span><span className="v">
         {wd ? (ses && ses.workout_entries.length ? ses.workout_entries.map(e => e.name).join(', ') : day?.workout_status === 'rest' ? '쉬는 날' : '기록 없음')
-          : visK(flags) ? (day?.workout_status === 'rest' ? '쉬는 날' : day?.workout_n ? `${day.workout_n}종목 (종류는 비공개)` : '기록 없음') : LOCK}</span>{self && <button className="editbtn" onClick={() => onEdit('workout', date)}>{ses?.workout_entries.length || day?.workout_status ? '수정' : '기록'}</button>}</div>
+          : visK(flags) ? (day?.workout_status === 'rest' ? '쉬는 날' : day?.workout_n ? `${day.workout_n}종목 (종류는 비공개)` : '기록 없음') : LOCK}</span>{self && <button className={'editbtn' + ((ses?.workout_entries.length || day?.workout_status) ? '' : ' primary')} onClick={() => onEdit('workout', date)}>{(ses?.workout_entries.length || day?.workout_status) ? '수정' : '기록'}</button>}</div>
       <div className="kv"><span className="k">운동 시간</span><span className="v">
         {visK(flags) ? (day?.workout_min ? <>총 {day.workout_min}분{day.workout_kcal != null && <div className="cap">약 {day.workout_kcal} kcal (추정)</div>}</> : day?.workout_n ? '시간 기록 없음' : day?.workout_status === 'rest' ? '-' : '기록 없음') : LOCK}</span></div>
-      <div className="kv"><span className="k">메모</span><span className="v" style={{ whiteSpace: 'pre-wrap' }}>{flags.daily_notes ? (note ?? '기록 없음') : LOCK}</span>{self && <button className="editbtn" onClick={() => onEdit('memo', date)}>{note ? '수정' : '추가'}</button>}</div>
+      <div className="kv"><span className="k">메모</span><span className="v" style={{ whiteSpace: 'pre-wrap' }}>{flags.daily_notes ? (note ?? '기록 없음') : LOCK}</span>{self && <button className={'editbtn' + ((note) ? '' : ' primary')} onClick={() => onEdit('memo', date)}>{(note) ? '수정' : '추가'}</button>}</div>
       {self && <div className="kv"><span className="k" /><span className="cap v">소모 칼로리는 추정치예요</span></div>}
     </div>
   )
@@ -210,7 +210,7 @@ function GraphView({ target, flags }: { target: string; flags: Flags }) {
       <div className="panel">
         <div className="phead"><h2>{meta[1]}</h2><span className="cap">{from.slice(5)} ~ {to.slice(5)}</span></div>
         {!visible ? <div className="prow">{LOCK}</div>
-          : metric === 'freq' ? (freq.length === 0 ? <div className="prow cap">이 기간에 기록이 없어요</div> : freq.map(([n, c]) => (
+          : metric === 'freq' ? (freq.length === 0 ? <div className="prow cap">이 기간에는 기록이 없어요 (0이 아니라 ‘기록 없음’이에요)</div> : freq.map(([n, c]) => (
             <div className="prow" key={n}><span style={{ width: 96 }} className="t">{n}</span><div className="grow"><div className="hbar" style={{ width: `${(c / freq[0][1]) * 100}%` }} /></div><b>{c}회</b></div>))
           )
           : <><div style={{ padding: '8px 8px 0' }}><Chart pts={pts} from={from} to={to} kind={meta[3]} unit={meta[2]} /></div>
@@ -225,7 +225,7 @@ function GraphView({ target, flags }: { target: string; flags: Flags }) {
 }
 
 function Chart({ pts, from, to, kind, unit }: { pts: { x: string; y: number }[]; from: string; to: string; kind: 'line' | 'bar'; unit: string }) {
-  if (!pts.length) return <div className="empty">이 기간에 기록이 없어요</div>
+  if (!pts.length) return <div className="empty">이 기간에는 기록이 없어요 (0이 아니라 ‘기록 없음’이에요)</div>
   const W = 330, H = 190, L = 40, R = 8, T = 12, B = 26
   const t0 = Date.parse(from), span = Math.max(1, (Date.parse(to) - t0) / 86400000)
   const ys = pts.map(p => p.y); let lo = Math.min(...ys), hi = Math.max(...ys)

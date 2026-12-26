@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { supabase, fmtLabel, estKcalW, effMinutes, pageAll } from './supabase'
-import { TopBar } from './ui'
+import { TopBar, DateBanner } from './ui'
+import { useDirty } from './dirty'
 import { useFavs, norm, dupMsg } from './fav'
 import type { Profile } from './types'
 
@@ -26,6 +27,7 @@ export default function Workout({ me, date, back }: { me: Profile; date: string;
   const [sid, setSid] = useState<string | null>(null)
   const [entries, setEntries] = useState<EntryRow[]>([])
   const [dur, setDur] = useState('')
+  const [savedDur, setSavedDur] = useState('')
   const [kg, setKg] = useState<number | null>(null)
   const [rest, setRest] = useState(false)
   const [q, setQ] = useState('')
@@ -44,7 +46,7 @@ export default function Workout({ me, date, back }: { me: Profile; date: string;
     ])
     setExs(e)
     const row = s.data as { id: string; duration_min: number | null; workout_entries: EntryRow[] } | null
-    setSid(row?.id ?? null); setEntries(row?.workout_entries ?? []); setDur(row?.duration_min ? String(row.duration_min) : '')
+    setSid(row?.id ?? null); setEntries(row?.workout_entries ?? []); setDur(row?.duration_min ? String(row.duration_min) : ''); setSavedDur(row?.duration_min ? String(row.duration_min) : '')
     setKg(w.data ? Number(w.data.weight_kg) : null); setRest(d.data?.status === 'rest')
   }, [me.id, date])
   useEffect(() => { load() }, [load])
@@ -62,14 +64,23 @@ export default function Workout({ me, date, back }: { me: Profile; date: string;
   }
   const markDone = async () => { const w = await supabase.from('workout_days').upsert({ date, status: 'done' }, { onConflict: 'user_id,date' }); if (w.error) throw w.error }
 
+  type Prev = { duration_sec: number | null; distance_m: number | null; workout_sets: SetDb[]; workout_sessions: { date: string } }
+  const fetchPrev = async (exId: string): Promise<Prev | undefined> => {
+    const { data } = await supabase.from('workout_entries')
+      .select('duration_sec,distance_m,workout_sets(set_no,weight_kg,reps),workout_sessions!inner(date)')
+      .eq('user_id', me.id).eq('exercise_id', exId).lt('workout_sessions.date', date).limit(20)
+    return ((data ?? []) as unknown as Prev[]).sort((a, b) => b.workout_sessions.date.localeCompare(a.workout_sessions.date))[0]
+  }
+  const loadPrev = async (e: EntryRow): Promise<Draft | null> => {
+    if (!e.exercise_id) return null
+    const p = await fetchPrev(e.exercise_id); if (!p) return null
+    const sets = toSets(p.workout_sets)
+    return { sets: sets.length ? sets : [{ kg: '', reps: '' }], dur: p.duration_sec ? String(Math.round(p.duration_sec / 60)) : '', dist: p.distance_m ? String(p.distance_m / 1000) : '' }
+  }
   // 운동 추가: 이전 기록이 있으면 그대로 채워서 바로 카드로 담김
   const addEx = (x: Ex) => run(async () => {
     if (entries.some(e => e.exercise_id === x.id)) throw new Error('이미 담은 운동이에요')
-    const { data } = await supabase.from('workout_entries')
-      .select('duration_sec,distance_m,workout_sets(set_no,weight_kg,reps),workout_sessions!inner(date)')
-      .eq('user_id', me.id).eq('exercise_id', x.id).lt('workout_sessions.date', date).limit(20)
-    type Prev = { duration_sec: number | null; distance_m: number | null; workout_sets: SetDb[]; workout_sessions: { date: string } }
-    const prev = ((data ?? []) as unknown as Prev[]).sort((a, b) => b.workout_sessions.date.localeCompare(a.workout_sessions.date))[0]
+    const prev = await fetchPrev(x.id)
     const id = await ensureSession()
     const r = await supabase.from('workout_entries').insert({ session_id: id, exercise_id: x.id, name: x.name,
       duration_sec: prev?.duration_sec ?? null, distance_m: prev?.distance_m ?? null }).select('id').single()
@@ -106,6 +117,7 @@ export default function Workout({ me, date, back }: { me: Profile; date: string;
     if (r.error) throw r.error
   })
 
+  useDirty('dur', !entries.some(e => e.duration_sec && e.duration_sec > 0) && dur !== savedDur, () => saveDur(dur))
   const key = norm(q)
   const results = key ? exs.filter(x => norm(x.name).includes(key)).sort((a, b) => Number(norm(b.name).startsWith(key)) - Number(norm(a.name).startsWith(key))).slice(0, 20) : []
   const exact = exs.some(x => norm(x.name) === key)
@@ -126,7 +138,8 @@ export default function Workout({ me, date, back }: { me: Profile; date: string;
 
   return (
     <>
-      <TopBar title="운동 기록" onBack={back} right={<span className="cap">{fmtLabel(date)}</span>} />
+      <TopBar title="운동 기록" onBack={back} />
+      <DateBanner date={date} />
       <div className="searchbox">
         <span className="sico" aria-hidden>🔍</span>
         <input aria-label="운동 검색" placeholder="어떤 운동을 하셨나요?" value={q} onChange={e => setQ(e.target.value)} />
@@ -158,7 +171,7 @@ export default function Workout({ me, date, back }: { me: Profile; date: string;
 
       <div className="sect plainsect">오늘 한 운동 · {entries.length}개</div>
       {entries.length === 0 && <div className="empty">{rest ? '오늘은 쉬는 날로 기록되어 있어요 ✓' : '위 검색창에서 운동을 찾아 담아보세요'}</div>}
-      {entries.map(e => <EntryCard key={e.id} e={e} busy={busy} onSave={saveEntry} onDelete={delEntry} />)}
+      {entries.map(e => <EntryCard key={e.id} e={e} busy={busy} onSave={saveEntry} onDelete={delEntry} onLoadPrev={loadPrev} />)}
       {entries.length === 0 && <div className="pfoot slim"><button className="btn out" disabled={busy} onClick={toggleRest}>{rest ? '휴식 취소' : '오늘은 쉬었어요'}</button></div>}
       {msg && <div className="msg">{msg}</div>}
 
@@ -176,33 +189,56 @@ export default function Workout({ me, date, back }: { me: Profile; date: string;
   )
 }
 
-function EntryCard({ e, busy, onSave, onDelete }: { e: EntryRow; busy: boolean; onSave: (e: EntryRow, t: RT, d: Draft) => void; onDelete: (e: EntryRow) => void }) {
+function EntryCard({ e, busy, onSave, onDelete, onLoadPrev }: { e: EntryRow; busy: boolean; onSave: (e: EntryRow, t: RT, d: Draft) => Promise<void> | void; onDelete: (e: EntryRow) => void; onLoadPrev: (e: EntryRow) => Promise<Draft | null> }) {
   const t: RT = e.exercises?.record_type ?? (e.distance_m ? 'duration_distance' : e.duration_sec ? 'duration' : 'weight_reps')
   const init = snap(e)
-  const [d, setD] = useState<Draft>(init)
-  const dirty = JSON.stringify(d) !== JSON.stringify(init)
-  const setRow = (i: number, p: Partial<SetIn>) => setD({ ...d, sets: d.sets.map((s, j) => (j === i ? { ...s, ...p } : s)) })
   const sets = t === 'weight_reps' || t === 'reps'
+  const hasData = e.workout_sets.length > 0 || !!e.duration_sec || !!e.distance_m
+  const [d, setD] = useState<Draft>(init)
+  const [open, setOpen] = useState(!hasData)          // 막 담은 운동은 펼쳐서, 기록이 있는 운동은 접어서 보여줌
+  const [note, setNote] = useState('')
+  const dirty = JSON.stringify(d) !== JSON.stringify(init)
+  useDirty('entry:' + e.id, dirty, () => onSave(e, t, d))
+  const setRow = (i: number, p: Partial<SetIn>) => setD({ ...d, sets: d.sets.map((s, j) => (j === i ? { ...s, ...p } : s)) })
+  const filled = init.sets.filter(s => s.reps || s.kg).length
+  const summary = [sets ? (filled ? `${filled}세트` : '') : (init.dist ? `${init.dist}km` : ''), init.dur ? `${init.dur}분` : ''].filter(Boolean).join(' · ') || '기록 전'
+  async function prev() {
+    const p = await onLoadPrev(e)
+    if (!p) { setNote('이전에 같은 운동을 기록한 적이 없어요'); return }
+    setD(p); setNote('지난 기록을 불러왔어요. 확인 후 저장하세요'); setOpen(true)
+  }
+  const expanded = open || dirty
   return (
-    <div className="ecard">
-      <div className="row"><div><div className="t">{e.name}</div><div className="cap">{typeName(t)}</div></div>
-        <button className="mini ghost" disabled={busy} aria-label={e.name + ' 삭제'} onClick={() => onDelete(e)}>✕</button></div>
-      {sets && d.sets.map((s, i) => (
-        <div className="srow" key={i}>
-          <span className="setno">{i + 1}세트</span>
-          {t === 'weight_reps' && <><input className="inp sm" inputMode="decimal" aria-label={`${i + 1}세트 무게`} value={s.kg} onChange={ev => setRow(i, { kg: clean(ev.target.value) })} /><span className="cap">kg</span></>}
-          <input className="inp sm" inputMode="numeric" aria-label={`${i + 1}세트 횟수`} value={s.reps} onChange={ev => setRow(i, { reps: clean(ev.target.value) })} /><span className="cap">회</span>
-          <span className="grow" />
-          <button className="mini ghost" aria-label="세트 삭제" disabled={d.sets.length === 1} onClick={() => setD({ ...d, sets: d.sets.filter((_, j) => j !== i) })}>✕</button>
-        </div>
-      ))}
-      {sets && <div className="srow"><span className="setno">시간</span><input className="inp sm" inputMode="decimal" aria-label={`${e.name} 운동 시간(분)`} placeholder="선택" value={d.dur} onChange={ev => setD({ ...d, dur: clean(ev.target.value) })} /><span className="cap">분 (선택)</span></div>}
-      {!sets && <div className="srow"><span className="setno">시간</span><input className="inp sm" inputMode="decimal" aria-label="시간(분)" value={d.dur} onChange={ev => setD({ ...d, dur: clean(ev.target.value) })} /><span className="cap">분</span></div>}
-      {t === 'duration_distance' && <div className="srow"><span className="setno">거리</span><input className="inp sm" inputMode="decimal" aria-label="거리(km)" value={d.dist} onChange={ev => setD({ ...d, dist: clean(ev.target.value) })} /><span className="cap">km</span></div>}
+    <div className={'ecard' + (dirty ? ' dirty' : '')}>
       <div className="row">
-        {sets ? <button className="btn out" onClick={() => setD({ ...d, sets: [...d.sets, { ...d.sets[d.sets.length - 1] }] })}>＋ 세트 (위와 같게)</button> : <span />}
-        <button className={'btn ' + (dirty ? 'dark' : 'out')} disabled={!dirty || busy} onClick={() => onSave(e, t, d)}>{dirty ? '저장' : '저장됨 ✓'}</button>
+        <button className="ehead" aria-expanded={expanded} onClick={() => setOpen(!open)}>
+          <span className="t">{e.name}</span><span className="cap">{expanded ? typeName(t) : summary}</span></button>
+        <span className="cap">{dirty ? '저장 전' : hasData ? '저장됨 ✓' : ''}</span>
+        <button className="exp" aria-label={expanded ? '접기' : '펼치기'} onClick={() => setOpen(!open)}>{expanded ? '▴' : '▾'}</button>
       </div>
+      {expanded && <>
+        {sets && d.sets.map((s, i) => (
+          <div className="srow" key={i}>
+            <span className="setno">{i + 1}세트</span>
+            {t === 'weight_reps' && <><input className="inp sm" inputMode="decimal" aria-label={`${i + 1}세트 무게`} placeholder="무게" value={s.kg} onChange={ev => setRow(i, { kg: clean(ev.target.value) })} /><span className="cap">kg</span></>}
+            <input className="inp sm" inputMode="numeric" aria-label={`${i + 1}세트 횟수`} placeholder="횟수" value={s.reps} onChange={ev => setRow(i, { reps: clean(ev.target.value) })} /><span className="cap">회</span>
+            <span className="grow" />
+            <button className="mini ghost" aria-label={`${i + 1}세트 삭제`} disabled={d.sets.length === 1} onClick={() => setD({ ...d, sets: d.sets.filter((_, j) => j !== i) })}>✕</button>
+          </div>
+        ))}
+        {sets && <div className="srow"><span className="setno">시간</span><input className="inp sm" inputMode="decimal" aria-label={`${e.name} 운동 시간(분)`} placeholder="선택" value={d.dur} onChange={ev => setD({ ...d, dur: clean(ev.target.value) })} /><span className="cap">분 (선택)</span></div>}
+        {!sets && <div className="srow"><span className="setno">시간</span><input className="inp sm" inputMode="decimal" aria-label="시간(분)" value={d.dur} onChange={ev => setD({ ...d, dur: clean(ev.target.value) })} /><span className="cap">분</span></div>}
+        {t === 'duration_distance' && <div className="srow"><span className="setno">거리</span><input className="inp sm" inputMode="decimal" aria-label="거리(km)" value={d.dist} onChange={ev => setD({ ...d, dist: clean(ev.target.value) })} /><span className="cap">km</span></div>}
+        {note && <div className="cap">{note}</div>}
+        <div className="row">
+          <div className="srow">
+            {sets && <button className="btn out" onClick={() => setD({ ...d, sets: [...d.sets, { ...d.sets[d.sets.length - 1] }] })}>＋ 세트</button>}
+            <button className="btn out" onClick={prev}>지난 기록</button>
+          </div>
+          <button className={'btn ' + (dirty ? 'dark' : 'out')} disabled={!dirty || busy} onClick={() => onSave(e, t, d)}>{dirty ? '저장' : '저장됨 ✓'}</button>
+        </div>
+        <button className="link danger" disabled={busy} onClick={() => onDelete(e)}>이 운동 삭제</button>
+      </>}
     </div>
   )
 }
@@ -239,6 +275,9 @@ function ExerciseForm({ form, exs, onBack, onSaved }: { form: Form; exs: Ex[]; o
           <label className="lab">운동명<input className="inp" value={name} onChange={e => setName(e.target.value)} /></label>
           <div className="lab">분류<div className="chips flat">{CATS.map(c => <button key={c} className={'chip ' + (cat === c ? 'on' : '')} onClick={() => pick(c)}>{c}</button>)}</div></div>
           <div className="lab">기록 방식<div className="chips flat">{TYPES.map(([k, n]) => <button key={k} className={'chip ' + (type === k ? 'on' : '')} onClick={() => setType(k)}>{n}</button>)}</div></div>
+          {type === 'weight_reps' && /푸쉬업|푸시업|풀업|턱걸이|딥스|플랭크|런지|버피|크런치|싯업|레그레이즈|마운틴|점핑잭/.test(name) && (
+            <div className="note">맨몸 운동이라면 무게 칸이 필요 없어요. <button className="link" onClick={() => setType(/플랭크/.test(name) ? 'duration' : 'reps')}>{/플랭크/.test(name) ? '‘시간’으로 바꾸기' : '‘횟수만’으로 바꾸기'}</button></div>
+          )}
         </div>
       </div>
       <div className="panel">
